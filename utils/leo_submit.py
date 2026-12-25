@@ -8,7 +8,7 @@ import logging
 import discord
 
 from utils.core import load_config
-from utils.database import DatabaseError, DatabaseTimeoutError, get_db
+from utils.database import get_db
 from utils.helpers import log_action, notify_citation_issued, notify_warrant_issued
 from utils.leo_case import allocate_case_number, format_case_number
 from utils.leo_forms import (

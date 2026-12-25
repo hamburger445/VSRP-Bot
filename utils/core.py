@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import os
-import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -57,7 +56,8 @@ def _deep_merge_missing(
     for key, default_value in defaults.items():
         if _skip_merge_key(key):
             continue
-        if key not in merged:
+        # "key:" with nothing under it loads as None; treat it like a missing section.
+        if key not in merged or (merged[key] is None and isinstance(default_value, dict)):
             merged[key] = default_value
             changed = True
         elif isinstance(merged[key], dict) and isinstance(default_value, dict):
@@ -100,15 +100,32 @@ def materialize_config_from_example() -> bool:
     return False
 
 
+_config_cache: dict[str, Any] = {}
+_config_stamp: tuple | None = None
+
+
+def _file_stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
 def load_config() -> dict[str, Any]:
+    """Settings from config.yaml. Files are only read again after they change."""
+    global _config_cache, _config_stamp
+    stamp = (_file_stamp(CONFIG_PATH), _file_stamp(EXAMPLE_CONFIG_PATH))
+    if stamp == _config_stamp and stamp[0] is not None:
+        return _config_cache
     _ensure_config_file()
     with open(CONFIG_PATH, encoding="utf-8") as f:
         current = yaml.safe_load(f) or {}
     if not isinstance(current, dict):
         current = {}
-    example = _load_example_config()
-    merged, _ = _deep_merge_missing(current, example)
-    return merged
+    _config_cache, _ = _deep_merge_missing(current, _load_example_config())
+    _config_stamp = (_file_stamp(CONFIG_PATH), _file_stamp(EXAMPLE_CONFIG_PATH))
+    return _config_cache
 
 
 def _clean_env(value: str) -> str:
@@ -370,25 +387,6 @@ async def reply(interaction: discord.Interaction, *args, ephemeral: bool = False
         return
 
 
-async def run_db_command(interaction: discord.Interaction, coro, *, ephemeral: bool = True):
-    from utils.database import DatabaseError, DatabaseTimeoutError
-
-    await defer(interaction, ephemeral=ephemeral)
-    try:
-        return await coro
-    except DatabaseTimeoutError:
-        await interaction.followup.send(
-            "The database took too long to respond. Please try again in a moment.",
-            ephemeral=True,
-        )
-    except DatabaseError:
-        await interaction.followup.send(
-            "A database error occurred. Please try again.",
-            ephemeral=True,
-        )
-    return None
-
-
 # --- datetime ---
 
 
@@ -419,11 +417,6 @@ def format_date(value: datetime | date | str | None) -> str:
     return dt.strftime("%m/%d/%Y") if dt else "N/A"
 
 
-def format_time(value: datetime | date | str | None) -> str:
-    dt = _parse_dt(value)
-    return dt.strftime("%I:%M %p") if dt else "N/A"
-
-
 def format_datetime(value: datetime | date | str | None) -> str:
     dt = _parse_dt(value)
     return f"{dt.strftime('%m/%d/%Y')} {dt.strftime('%I:%M %p')}" if dt else "N/A"
@@ -443,6 +436,8 @@ async def get_state(key: str) -> str | None:
 async def set_state(key: str, value: str) -> None:
     from utils.database import get_db
 
+    if await get_state(key) == value:
+        return  # nothing to save
     db = await get_db()
     await db.execute(
         """

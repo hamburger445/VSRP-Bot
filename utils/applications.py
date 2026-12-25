@@ -1,4 +1,3 @@
-import json
 from datetime import datetime, timezone
 
 import discord
@@ -88,7 +87,7 @@ def application_submission_embed(user: discord.User, answers: list[tuple[str, st
 
     for index, (question, answer) in enumerate(answers, start=1):
         field_name = f"Q{index}: {question}"
-        embed.add_field(name=field_name, value=answer or "No response provided.", inline=False)
+        embed.add_field(name=field_name[:256], value=(answer or "No response provided.")[:1024], inline=False)
 
     return embed
 
@@ -190,7 +189,7 @@ def application_status_color(status: str) -> int:
         "pending": 0xF1C40F,
         "accepted": 0x2ECC71,
         "denied": 0xE74C3C,
-    }.get(status, 0x2B2D31)
+    }.get(status, 0x3498DB)
 
 
 def application_confirm_embed() -> discord.Embed:

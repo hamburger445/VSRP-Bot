@@ -63,13 +63,6 @@ def get_emoji(key: str) -> str | None:
     return None
 
 
-def button_kwargs(key: str | None = None) -> dict:
-    if not key:
-        return {}
-    emoji = get_emoji(key)
-    return {"emoji": emoji} if emoji else {}
-
-
 # --- audit ---
 
 LOG_CHANNEL_MAP = {
@@ -153,7 +146,7 @@ async def log_action(
     if not channel:
         return
 
-    embed = discord.Embed(title=f"Audit: {action_type.replace('_', ' ').title()}", color=0x2B2D31)
+    embed = discord.Embed(title=f"Audit: {action_type.replace('_', ' ').title()}", color=0x3498DB)
     embed.add_field(name="Actor", value=f"<@{actor_id}> (`{actor_id}`)", inline=True)
     if target_id:
         embed.add_field(name="Target", value=f"<@{target_id}> (`{target_id}`)", inline=True)
@@ -176,7 +169,7 @@ async def notify_user(
     title: str,
     description: str,
     guild: discord.Guild | None = None,
-    color: int = 0x2B2D31,
+    color: int = 0x3498DB,
 ) -> bool:
     user: discord.abc.Messageable | None = None
     if guild:

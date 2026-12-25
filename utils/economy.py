@@ -2,7 +2,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from utils.core import load_config
-from utils.database import DatabaseError, DatabaseTimeoutError, get_db
+from utils.database import get_db
 
 
 class EconomyError(Exception):
@@ -75,6 +75,7 @@ async def modify_wallet(
     related_user: int | None = None,
     allow_negative: bool = False,
 ) -> dict:
+    await ensure_account(user_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -82,18 +83,6 @@ async def modify_wallet(
                 "SELECT wallet, bank, frozen FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
                 user_id,
             )
-            if not row:
-                cfg = load_config().get("economy", {})
-                await conn.execute(
-                    "INSERT INTO economy_accounts (user_id, wallet, bank) VALUES ($1, $2, $3)",
-                    user_id,
-                    cfg.get("starting_wallet", 1000),
-                    cfg.get("starting_bank", 0),
-                )
-                row = await conn.fetchrow(
-                    "SELECT wallet, bank, frozen FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
-                    user_id,
-                )
             if row["frozen"]:
                 raise AccountFrozen("This account is frozen.")
             new_balance = row["wallet"] + delta
@@ -114,6 +103,7 @@ async def set_balances(
     bank: int | None = None,
     frozen: bool | None = None,
 ) -> dict:
+    await ensure_account(user_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -121,12 +111,6 @@ async def set_balances(
                 "SELECT wallet, bank, frozen FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
                 user_id,
             )
-            if not row:
-                await ensure_account(user_id)
-                row = await conn.fetchrow(
-                    "SELECT wallet, bank, frozen FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
-                    user_id,
-                )
             new_wallet = wallet if wallet is not None else row["wallet"]
             new_bank = bank if bank is not None else row["bank"]
             new_frozen = frozen if frozen is not None else row["frozen"]
@@ -153,6 +137,8 @@ async def transfer(from_id: int, to_id: int, amount: int) -> None:
         raise EconomyError("Amount must be positive.")
     if from_id == to_id:
         raise EconomyError("Cannot pay yourself.")
+    await ensure_account(from_id)
+    await ensure_account(to_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -164,8 +150,6 @@ async def transfer(from_id: int, to_id: int, amount: int) -> None:
                 "SELECT wallet, frozen FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
                 to_id,
             )
-            if not sender or not receiver:
-                raise EconomyError("Account not found.")
             if sender["frozen"] or receiver["frozen"]:
                 raise AccountFrozen("One or both accounts are frozen.")
             if sender["wallet"] < amount:
@@ -190,6 +174,7 @@ async def claim_daily(user_id: int) -> int:
     cfg = load_config().get("economy", {})
     amount = cfg.get("daily_amount", 500)
     cooldown_hours = cfg.get("daily_cooldown_hours", 24)
+    await ensure_account(user_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -197,12 +182,6 @@ async def claim_daily(user_id: int) -> int:
                 "SELECT wallet, frozen, daily_last FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
                 user_id,
             )
-            if not row:
-                await ensure_account(user_id)
-                row = await conn.fetchrow(
-                    "SELECT wallet, frozen, daily_last FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
-                    user_id,
-                )
             if row["frozen"]:
                 raise AccountFrozen("This account is frozen.")
             now = datetime.now(timezone.utc)
@@ -227,6 +206,7 @@ async def claim_work(user_id: int) -> tuple[int, str]:
     min_pay = cfg.get("work_min", 100)
     max_pay = cfg.get("work_max", 350)
     cooldown_min = cfg.get("work_cooldown_minutes", 30)
+    await ensure_account(user_id)
     pool = await _get_pool()
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -234,12 +214,6 @@ async def claim_work(user_id: int) -> tuple[int, str]:
                 "SELECT wallet, frozen, work_last FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
                 user_id,
             )
-            if not row:
-                await ensure_account(user_id)
-                row = await conn.fetchrow(
-                    "SELECT wallet, frozen, work_last FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
-                    user_id,
-                )
             if row["frozen"]:
                 raise AccountFrozen("This account is frozen.")
             now = datetime.now(timezone.utc)

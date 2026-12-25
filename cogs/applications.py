@@ -22,13 +22,16 @@ from utils.applications import (
     department_label,
     reviewer_role_ids,
 )
-from utils.core import defer, reply, load_config, get_state, set_state
+from utils.core import defer, format_date, reply, load_config
 from utils.database import DatabaseError, DatabaseTimeoutError, get_db
 from utils.embeds import build_embed, build_error_embed, build_success_embed
+from utils.panels import is_panel_message, post_panel
 from utils.permissions import is_staff
 from utils.verification import is_verified_user
 
 log = logging.getLogger("wcrp_bot.applications")
+
+_applying: set[int] = set()
 
 
 async def _has_pending_application(user_id: int, department: str = "civilian") -> bool:
@@ -353,7 +356,7 @@ async def _review_application(
     )
     await db.commit()
 
-    applicant = await interaction.client.fetch_user(application["user_id"])
+    applicant = await _fetch_discord_user(interaction.client, int(application["user_id"]))
     if applicant:
         description = (
             "Your application has been accepted! A member of staff will follow up with you shortly."
@@ -512,6 +515,14 @@ async def _begin_application(interaction: discord.Interaction, department: str =
         )
         return
 
+    if member.id in _applying:
+        await reply(
+            interaction,
+            "You already have an application open in your DMs. Finish it or type `cancel` there first.",
+            ephemeral=True,
+        )
+        return
+
     if pending:
         await reply(
             interaction,
@@ -563,7 +574,14 @@ async def _run_application_flow(
     guild: discord.Guild,
     department: str,
 ) -> None:
-    answers = await _collect_answers(bot, member, department)
+    _applying.add(member.id)
+    try:
+        answers = await _collect_answers(bot, member, department)
+    except discord.HTTPException:
+        log.warning("Application for %s stopped: DMs are closed", member.id)
+        return
+    finally:
+        _applying.discard(member.id)
     if not answers:
         return
 
@@ -629,66 +647,21 @@ class Applications(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
 
+    def _state_key(self) -> str:
+        return f"applications_panel:{applications_panel_channel_id()}"
+
     async def post_panel(self):
-        panel_channel_id = applications_panel_channel_id()
-        guild_id = load_config().get("guild", {}).get("id")
-        if panel_channel_id and guild_id:
-            guild = self.bot.get_guild(int(guild_id))
-            if guild:
-                target = guild.get_channel(int(panel_channel_id))
-                if isinstance(target, discord.TextChannel):
-                    embed = application_panel_embed()
-                    view = ApplicationPanelView()
-                    state_key = f"applications_panel:{panel_channel_id}"
-                    try:
-                        msg_id = await get_state(state_key)
-                        if msg_id:
-                            try:
-                                msg = await target.fetch_message(int(msg_id))
-                                try:
-                                    await msg.edit(embed=embed, view=view)
-                                    return
-                                except discord.NotFound:
-                                    pass
-                            except (discord.NotFound, discord.HTTPException, ValueError):
-                                pass
-                        async for message in target.history(limit=50):
-                            if message.author.id != self.bot.user.id or not message.embeds:
-                                continue
-                            title = message.embeds[0].title or ""
-                            if title == embed.title:
-                                try:
-                                    await message.edit(embed=embed, view=view)
-                                    await set_state(state_key, str(message.id))
-                                    return
-                                except Exception:
-                                    break
-                        msg = await target.send(embed=embed, view=view)
-                        await set_state(state_key, str(msg.id))
-                    except (DatabaseError, DatabaseTimeoutError):
-                        try:
-                            await target.send(embed=embed, view=view)
-                        except Exception:
-                            pass
+        channel_id = applications_panel_channel_id()
+        await post_panel(self.bot, channel_id, self._state_key(), application_panel_embed(), ApplicationPanelView())
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
-        try:
-            channel_id = payload.channel_id
-            state_key = f"applications_panel:{channel_id}"
-            msg_id = await get_state(state_key)
-            if msg_id and str(payload.message_id) == str(msg_id):
-                await self.post_panel()
-        except Exception:
-            return
+        if await is_panel_message(payload, self._state_key()):
+            await self.post_panel()
 
     async def _ensure_posted(self):
         await self.bot.wait_until_ready()
-        try:
-            await asyncio.sleep(1)
-            await self.post_panel()
-        except Exception:
-            return
+        await self.post_panel()
 
     async def setup_persistent_views(self):
         self.bot.add_view(ApplicationPanelView())
@@ -872,7 +845,7 @@ class Applications(commands.Cog):
             emoji = {"pending": "🟡", "accepted": "🟢", "denied": "🔴"}.get(row["status"], "⚪")
             lines.append(
                 f"{emoji} **{dept}** — {application_status_label(row['status'])} "
-                f"(#{row['id']}, {row['created_at']})"
+                f"(#{row['id']}, {format_date(row['created_at'])})"
             )
         desc = "\n".join(lines)
         if pending:

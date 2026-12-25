@@ -15,6 +15,7 @@ from utils.economy import (
     transfer,
 )
 from utils.core import defer, reply
+from utils.embeds import SERVER_NAME, build_embed, member_embed
 
 
 class Economy(commands.Cog):
@@ -32,7 +33,7 @@ class Economy(commands.Cog):
             await reply(interaction, "Database error. Please try again.", ephemeral=True)
             return
         net = account["wallet"] + account["bank"]
-        embed = discord.Embed(title="Account Balance", color=0x2B2D31)
+        embed = member_embed(interaction.user, "Account Balance")
         embed.add_field(name="Wallet", value=f"${account['wallet']:,}", inline=True)
         embed.add_field(name="Bank", value=f"${account['bank']:,}", inline=True)
         embed.add_field(name="Net Worth", value=f"${net:,}", inline=True)
@@ -79,7 +80,7 @@ class Economy(commands.Cog):
 
     @economy.command(name="pay", description="Transfer money to another user")
     @app_commands.describe(member="User to pay", amount="Amount to transfer")
-    async def pay(self, interaction: discord.Interaction, member: discord.Member, amount: int):
+    async def pay(self, interaction: discord.Interaction, member: discord.Member, amount: app_commands.Range[int, 1]):
         await defer(interaction, ephemeral=True)
         try:
             await transfer(interaction.user.id, member.id, amount)
@@ -115,13 +116,10 @@ class Economy(commands.Cog):
         if not rows:
             await reply(interaction, "No economy data yet.", ephemeral=True)
             return
-        embed = discord.Embed(title="Economy Leaderboard", color=0x2B2D31)
-        for i, row in enumerate(rows, 1):
-            embed.add_field(
-                name=f"#{i} | <@{row['user_id']}>",
-                value=f"Net Worth: ${row['net_worth']:,}",
-                inline=False,
-            )
+        lines = [
+            f"**{i}.** <@{row['user_id']}>: ${row['net_worth']:,}" for i, row in enumerate(rows, 1)
+        ]
+        embed = build_embed("Richest Members", "\n".join(lines), footer=SERVER_NAME)
         await reply(interaction, embed=embed, ephemeral=True)
 
 

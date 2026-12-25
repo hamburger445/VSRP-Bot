@@ -2,14 +2,13 @@ import asyncio
 import io
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 from utils.helpers import log_action
-from utils.core import load_config, get_state, set_state
-from utils.database import DatabaseError, DatabaseTimeoutError
+from utils.core import load_config
 from utils.database import DatabaseError, DatabaseTimeoutError, get_db
 from utils.core import defer, reply
+from utils.panels import is_panel_message, post_panel
 from utils.permissions import is_staff
 from utils.ticket_transcript import build_transcript
 
@@ -22,12 +21,27 @@ async def _get_ticket(channel_id: int) -> dict | None:
     )
 
 
-async def _has_open_ticket(user_id: int) -> dict | None:
-    db = await get_db()
-    return await db.execute_fetchone(
-        "SELECT channel_id FROM support_tickets WHERE user_id = ? AND status = 'open'",
-        (user_id,),
-    )
+async def _blocked_by_open_ticket(interaction: discord.Interaction) -> bool:
+    """Tell the member about the ticket they already have, if there is one."""
+    try:
+        db = await get_db()
+        rows = await db.execute_fetchall(
+            "SELECT channel_id FROM support_tickets WHERE user_id = ? AND status = 'open'",
+            (interaction.user.id,),
+        )
+        for row in rows:
+            channel = interaction.guild.get_channel(row["channel_id"])
+            if channel:
+                await reply(interaction, f"You already have an open ticket: {channel.mention}", ephemeral=True)
+                return True
+            # The channel was deleted by hand while the bot was offline.
+            await db.execute(
+                "UPDATE support_tickets SET status = 'closed' WHERE channel_id = ?", (row["channel_id"],)
+            )
+    except (DatabaseTimeoutError, DatabaseError):
+        await reply(interaction, "Database error. Please try again.", ephemeral=True)
+        return True
+    return False
 
 
 def _format_ticket_details(category_id: str, form_data: dict) -> str:
@@ -71,7 +85,7 @@ async def _log_ticket_event(
     log_channel = guild.get_channel(channel_id)
     if not log_channel:
         return
-    embed = discord.Embed(title=title, description=description[:4096], color=0x2B2D31)
+    embed = discord.Embed(title=title, description=description[:4096], color=0x3498DB)
     if transcript:
         file = discord.File(io.BytesIO(transcript.encode("utf-8")), filename=filename or "transcript.txt")
         await log_channel.send(embed=embed, file=file)
@@ -108,12 +122,20 @@ async def _open_ticket(
     channel_name = f"ticket-{interaction.user.name}".lower().replace(" ", "-")[:32]
     parent = interaction.guild.get_channel(category_parent_id) if category_parent_id else None
 
-    ticket_channel = await interaction.guild.create_text_channel(
-        name=channel_name,
-        overwrites=overwrites,
-        category=parent if isinstance(parent, discord.CategoryChannel) else None,
-        reason=f"Support ticket opened by {interaction.user}",
-    )
+    try:
+        ticket_channel = await interaction.guild.create_text_channel(
+            name=channel_name,
+            overwrites=overwrites,
+            category=parent if isinstance(parent, discord.CategoryChannel) else None,
+            reason=f"Support ticket opened by {interaction.user}",
+        )
+    except discord.HTTPException:
+        await reply(
+            interaction,
+            "I couldn't create the ticket channel. Please tell staff to check my permissions.",
+            ephemeral=True,
+        )
+        return
 
     try:
         db = await get_db()
@@ -183,18 +205,7 @@ class GeneralSupportModal(discord.ui.Modal, title="General Support"):
 
     async def on_submit(self, interaction: discord.Interaction):
         await defer(interaction, ephemeral=True)
-        try:
-            existing = await _has_open_ticket(interaction.user.id)
-            if existing:
-                channel = interaction.guild.get_channel(existing["channel_id"])
-                await reply(
-                    interaction,
-                    f"You already have an open support ticket: {channel.mention if channel else 'unknown'}",
-                    ephemeral=True,
-                )
-                return
-        except (DatabaseTimeoutError, DatabaseError):
-            await reply(interaction, "Database error. Please try again.", ephemeral=True)
+        if await _blocked_by_open_ticket(interaction):
             return
 
         await _open_ticket(interaction, self.category, {"question": self.question.value})
@@ -242,18 +253,7 @@ class ReportModal(discord.ui.Modal, title="Player Report"):
             await reply(interaction, "Discord User ID must be a numeric ID or left blank.", ephemeral=True)
             return
 
-        try:
-            existing = await _has_open_ticket(interaction.user.id)
-            if existing:
-                channel = interaction.guild.get_channel(existing["channel_id"])
-                await reply(
-                    interaction,
-                    f"You already have an open support ticket: {channel.mention if channel else 'unknown'}",
-                    ephemeral=True,
-                )
-                return
-        except (DatabaseTimeoutError, DatabaseError):
-            await reply(interaction, "Database error. Please try again.", ephemeral=True)
+        if await _blocked_by_open_ticket(interaction):
             return
 
         await _open_ticket(
@@ -290,18 +290,7 @@ class AppealModal(discord.ui.Modal, title="Ban Appeal"):
 
     async def on_submit(self, interaction: discord.Interaction):
         await defer(interaction, ephemeral=True)
-        try:
-            existing = await _has_open_ticket(interaction.user.id)
-            if existing:
-                channel = interaction.guild.get_channel(existing["channel_id"])
-                await reply(
-                    interaction,
-                    f"You already have an open support ticket: {channel.mention if channel else 'unknown'}",
-                    ephemeral=True,
-                )
-                return
-        except (DatabaseTimeoutError, DatabaseError):
-            await reply(interaction, "Database error. Please try again.", ephemeral=True)
+        if await _blocked_by_open_ticket(interaction):
             return
 
         await _open_ticket(
@@ -349,18 +338,7 @@ class TicketCategorySelect(discord.ui.Select):
             await reply(interaction, "Invalid category.", ephemeral=True)
             return
 
-        try:
-            existing = await _has_open_ticket(interaction.user.id)
-            if existing:
-                channel = interaction.guild.get_channel(existing["channel_id"])
-                await reply(
-                    interaction,
-                    f"You already have an open support ticket: {channel.mention if channel else 'unknown'}",
-                    ephemeral=True,
-                )
-                return
-        except (DatabaseTimeoutError, DatabaseError):
-            await reply(interaction, "Database error. Please try again.", ephemeral=True)
+        if await _blocked_by_open_ticket(interaction):
             return
 
         await interaction.response.send_modal(_modal_for_category(category))
@@ -585,13 +563,7 @@ class Tickets(commands.Cog):
 
     async def _ensure_posted(self):
         await self.bot.wait_until_ready()
-        try:
-            await asyncio.sleep(1)
-            await self.post_panel()
-        except Exception:
-            return
-
-    # ticket panel command removed — ticket panel is auto-posted on startup.
+        await self.post_panel()
 
     async def setup_persistent_views(self):
         cfg = load_config().get("support_tickets", {})
@@ -606,15 +578,6 @@ class Tickets(commands.Cog):
         if not categories:
             return
         channel_id = load_config().get("channels", {}).get("tickets")
-        guild_id = load_config().get("guild", {}).get("id")
-        if not channel_id or not guild_id:
-            return
-        guild = self.bot.get_guild(int(guild_id))
-        if not guild:
-            return
-        target = guild.get_channel(int(channel_id))
-        if not isinstance(target, discord.TextChannel):
-            return
         embed = discord.Embed(
             title="Support Center",
             description=(
@@ -634,49 +597,23 @@ class Tickets(commands.Cog):
         embed.set_footer(
             text="Please do not open multiple tickets for the same issue. Misuse of the ticket system or false reports may result in moderation action."
         )
-        view = TicketOpenView(categories)
-        state_key = f"ticket_panel:{channel_id}"
-        try:
-            msg_id = await get_state(state_key)
-            if msg_id:
-                try:
-                    msg = await target.fetch_message(int(msg_id))
-                    try:
-                        await msg.edit(embed=embed, view=view)
-                        return
-                    except discord.NotFound:
-                        pass
-                except (discord.NotFound, discord.HTTPException, ValueError):
-                    pass
-            async for message in target.history(limit=50):
-                if message.author.id != self.bot.user.id or not message.embeds:
-                    continue
-                title = message.embeds[0].title or ""
-                if title == "Support Center":
-                    try:
-                        await message.edit(embed=embed, view=view)
-                        await set_state(state_key, str(message.id))
-                        return
-                    except Exception:
-                        break
-            msg = await target.send(embed=embed, view=view)
-            await set_state(state_key, str(msg.id))
-        except (DatabaseError, DatabaseTimeoutError):
-            try:
-                await target.send(embed=embed, view=view)
-            except Exception:
-                pass
+        await post_panel(self.bot, channel_id, self._state_key(), embed, TicketOpenView(categories))
+
+    def _state_key(self) -> str:
+        return f"ticket_panel:{load_config().get('channels', {}).get('tickets')}"
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
-        try:
-            channel_id = payload.channel_id
-            state_key = f"ticket_panel:{channel_id}"
-            msg_id = await get_state(state_key)
-            if msg_id and str(payload.message_id) == str(msg_id):
-                await self.post_panel()
-        except Exception:
-            return
+        if await is_panel_message(payload, self._state_key()):
+            await self.post_panel()
+
+    @commands.Cog.listener()
+    async def on_guild_channel_delete(self, channel: discord.abc.GuildChannel):
+        # Otherwise the owner could never open another ticket.
+        db = await get_db()
+        await db.execute(
+            "UPDATE support_tickets SET status = 'closed' WHERE channel_id = ? AND status = 'open'", (channel.id,)
+        )
 
 
 async def setup(bot: commands.Bot):

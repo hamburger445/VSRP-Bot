@@ -71,7 +71,7 @@ async def _build_active_shifts_embed(guild: discord.Guild) -> discord.Embed:
 
 async def _build_history_embed(member: discord.Member) -> discord.Embed:
     rows = await list_user_shifts(member.guild.id, member.id, 15)
-    embed = discord.Embed(title=f"Shift History | {member.display_name}", color=0x2B2D31)
+    embed = discord.Embed(title=f"Shift History | {member.display_name}", color=0x3498DB)
     if not rows:
         embed.description = "No shift records."
         return embed
@@ -102,7 +102,7 @@ class ShiftDeleteModal(discord.ui.Modal, title="Delete Shift"):
         except ValueError:
             await interaction.response.send_message("Invalid shift ID.", ephemeral=True)
             return
-        ok, msg = await delete_shift(shift_id)
+        ok, msg = await delete_shift(interaction.guild_id, shift_id)
         await interaction.response.send_message(msg, ephemeral=True)
 
 
@@ -125,7 +125,7 @@ class ShiftEditModal(discord.ui.Modal, title="Edit Shift Duration"):
         except ValueError:
             await interaction.response.send_message("Invalid shift ID or minutes.", ephemeral=True)
             return
-        ok, msg = await edit_shift_duration(shift_id, minutes)
+        ok, msg = await edit_shift_duration(interaction.guild_id, shift_id, minutes)
         await interaction.response.send_message(msg, ephemeral=True)
 
 
@@ -192,15 +192,15 @@ class ShiftAdminSelect(discord.ui.Select):
             return
 
         if action == "delete":
-            if not _can_shift_admin(interaction.user):
-                await interaction.response.send_message("You don't have permission to delete shifts.", ephemeral=True)
+            if not is_admin(interaction.user):
+                await interaction.response.send_message("Only admins can delete shifts.", ephemeral=True)
                 return
             await interaction.response.send_modal(ShiftDeleteModal())
             return
 
         if action == "edit":
-            if not _can_shift_admin(interaction.user):
-                await interaction.response.send_message("You don't have permission to edit shifts.", ephemeral=True)
+            if not is_admin(interaction.user):
+                await interaction.response.send_message("Only admins can edit shifts.", ephemeral=True)
                 return
             await interaction.response.send_modal(ShiftEditModal())
 

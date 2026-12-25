@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
+import os
 from typing import Any
 
 import aiohttp
@@ -15,6 +17,10 @@ log = logging.getLogger("wcrp_bot.github")
 _HTTP_TIMEOUT = aiohttp.ClientTimeout(total=45, connect=15)
 _known_branches: set[str] = set()
 _file_sha: dict[tuple[str, str], str] = {}
+
+
+class GitHubStoreError(Exception):
+    """GitHub could not be read. Not raised for a file that does not exist."""
 
 
 def _enabled() -> bool:
@@ -74,11 +80,7 @@ async def ensure_github_branch(branch: str) -> bool:
             return False
 
 
-async def github_get_json(relative_path: str, *, branch: str | None = None) -> dict[str, Any] | None:
-    token = get_github_token()
-    if not token:
-        return None
-
+async def _read_json(relative_path: str, branch: str | None, token: str) -> dict[str, Any] | None:
     url = _api_url(relative_path, branch)
     headers = _headers(token)
     async with aiohttp.ClientSession(timeout=_HTTP_TIMEOUT) as session:
@@ -86,19 +88,44 @@ async def github_get_json(relative_path: str, *, branch: str | None = None) -> d
             if resp.status == 404:
                 return None
             if resp.status != 200:
-                body = await resp.text()
-                log.warning("GitHub GET %s failed (%s): %s", relative_path, resp.status, body[:200])
-                return None
+                raise GitHubStoreError(f"GET {relative_path} returned {resp.status}: {(await resp.text())[:200]}")
             payload = await resp.json()
-    sha = payload.get("sha")
-    if sha:
-        _file_sha[(relative_path, branch or get_github_repo_branch())] = sha
-    try:
-        raw = base64.b64decode(payload["content"]).decode("utf-8")
-        return json.loads(raw)
-    except (KeyError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-        log.warning("GitHub JSON decode failed for %s: %s", relative_path, exc)
+        if payload.get("content"):
+            raw = base64.b64decode(payload["content"])
+        else:
+            # Files over 1 MB come back without content and have to be read raw.
+            raw_headers = {**headers, "Accept": "application/vnd.github.raw+json"}
+            async with session.get(url, headers=raw_headers) as resp:
+                if resp.status != 200:
+                    raise GitHubStoreError(f"GET {relative_path} (raw) returned {resp.status}")
+                raw = await resp.read()
+    data = json.loads(raw.decode("utf-8"))
+    if payload.get("sha"):
+        _file_sha[(relative_path, branch or get_github_repo_branch())] = payload["sha"]
+    return data
+
+
+async def github_get_json(
+    relative_path: str,
+    *,
+    branch: str | None = None,
+    strict: bool = False,
+) -> dict[str, Any] | None:
+    """None if the file is missing. With strict, any other failure raises."""
+    token = get_github_token()
+    if not token:
         return None
+    try:
+        return await _read_json(relative_path, branch, token)
+    except (GitHubStoreError, aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        if strict:
+            raise GitHubStoreError(str(exc) or type(exc).__name__) from exc
+        log.warning("GitHub read failed for %s: %s", relative_path, exc)
+        return None
+
+
+def _encode(data: dict[str, Any]) -> str:
+    return base64.b64encode(json.dumps(data, indent=2, sort_keys=True).encode("utf-8")).decode("ascii")
 
 
 async def github_put_json(
@@ -116,8 +143,7 @@ async def github_put_json(
     if branch:
         await ensure_github_branch(target_branch)
 
-    content_bytes = json.dumps(data, indent=2, sort_keys=True).encode("utf-8")
-    content_b64 = base64.b64encode(content_bytes).decode("ascii")
+    content_b64 = await asyncio.to_thread(_encode, data)
 
     headers = _headers(token)
 
@@ -155,6 +181,11 @@ async def github_put_json(
             return False
 
 
+def data_branch() -> str:
+    """Branch that holds the bot's data, separate from the code on main."""
+    return os.getenv("GITHUB_DB_BRANCH") or os.getenv("CAD_GITHUB_BRANCH", "cad-data")
+
+
 def guild_permissions_path(guild_id: int) -> str:
     from utils.core import load_config
 
@@ -171,6 +202,7 @@ async def sync_guild_permissions_to_github(guild_id: int, permissions: dict[str,
         path,
         payload,
         message=f"Update guild permissions for {guild_id}",
+        branch=data_branch(),  # a commit to main would restart the bot
     )
     if ok:
         log.info("Synced guild %s permissions to GitHub", guild_id)
@@ -179,7 +211,8 @@ async def sync_guild_permissions_to_github(guild_id: int, permissions: dict[str,
 async def load_guild_permissions_from_github(guild_id: int) -> dict[str, list[int]] | None:
     if not _enabled():
         return None
-    raw = await github_get_json(guild_permissions_path(guild_id))
+    path = guild_permissions_path(guild_id)
+    raw = await github_get_json(path, branch=data_branch()) or await github_get_json(path)
     if not raw:
         return None
     perms = raw.get("permissions")

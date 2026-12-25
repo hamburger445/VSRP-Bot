@@ -8,6 +8,7 @@ from discord.ext import commands
 
 from utils.core import defer, format_datetime, load_config
 from utils.database import get_db
+from utils.embeds import member_embed
 from utils.helpers import log_action
 from utils.soft_ban import (
     apply_soft_ban,
@@ -15,7 +16,6 @@ from utils.soft_ban import (
     deactivate_soft_ban_record,
     enforce_soft_ban_on_join,
     enforce_soft_ban_roles,
-    is_soft_banned,
     full_unban,
     remove_soft_ban,
     soft_ban_record_guild_id,
@@ -324,6 +324,14 @@ class AppealModal(discord.ui.Modal, title="Moderation Appeal"):
             await interaction.response.send_message("This appeal is not for you.", ephemeral=True)
             return
 
+        channel = interaction.client.get_channel(_appeals_channel_id() or 0)
+        if not channel:
+            await interaction.response.send_message(
+                "The appeals channel is not set up. Please contact staff.", ephemeral=True
+            )
+            return
+        await defer(interaction, ephemeral=True)
+
         db = await get_db()
         row = await db.execute_fetchone(
             """
@@ -344,16 +352,6 @@ class AppealModal(discord.ui.Modal, title="Moderation Appeal"):
         )
         await db.commit()
         appeal_id = row["id"]
-
-        channel_id = _appeals_channel_id()
-        guild = interaction.client.get_guild(case["guild_id"])
-        if not channel_id or not guild:
-            await interaction.response.send_message("Appeals channel not configured.", ephemeral=True)
-            return
-        channel = guild.get_channel(channel_id)
-        if not channel:
-            await interaction.response.send_message("Appeals channel not found.", ephemeral=True)
-            return
 
         embed = discord.Embed(title=f"Appeal | Case #{self.case_id}", color=0xF39C12)
         embed.add_field(name="User", value=f"{interaction.user} (`{interaction.user.id}`)", inline=False)
@@ -377,7 +375,7 @@ class AppealModal(discord.ui.Modal, title="Moderation Appeal"):
         )
         await db.commit()
 
-        await interaction.response.send_message(
+        await interaction.followup.send(
             f"Your appeal for case **#{self.case_id}** has been submitted for staff review.",
             ephemeral=True,
         )
@@ -428,7 +426,9 @@ async def _review_appeal(interaction: discord.Interaction, appeal_id: int, *, ac
         await interaction.response.send_message("Case not found.", ephemeral=True)
         return
 
-    guild = interaction.guild
+    await defer(interaction)
+    # The case may come from the FD or PD server, not the one the appeal is reviewed in.
+    guild = interaction.client.get_guild(case["guild_id"]) or interaction.guild
     status = "accepted" if accepted else "denied"
     await db.execute(
         "UPDATE mod_appeals SET status = ?, reviewed_by = ? WHERE id = ?",
@@ -451,7 +451,7 @@ async def _review_appeal(interaction: discord.Interaction, appeal_id: int, *, ac
     if accepted:
         embed.add_field(name="Outcome", value="Moderation removed. Case marked inactive.", inline=False)
 
-    await interaction.response.edit_message(embed=embed, view=None)
+    await interaction.edit_original_response(embed=embed, view=None)
 
     try:
         user = await interaction.client.fetch_user(case["user_id"])
@@ -889,6 +889,9 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="softban", description="Softban a member (banned role, appealable)")
     async def softban_slash(self, interaction: discord.Interaction, member: discord.Member):
+        await self._open_softban(interaction, member)
+
+    async def _open_softban(self, interaction: discord.Interaction, member: discord.Member) -> None:
         if not can_ban(interaction.user):
             await interaction.response.send_message("You don't have permission to softban members.", ephemeral=True)
             return
@@ -915,7 +918,7 @@ class Moderation(commands.Cog):
 
     @app_commands.command(name="modban", description="Softban a member (same as /softban)")
     async def modban_slash(self, interaction: discord.Interaction, member: discord.Member):
-        await self.softban_slash(interaction, member)
+        await self._open_softban(interaction, member)
 
     @commands.command(name="modlogs")
     async def modlogs(self, ctx: commands.Context, user: discord.Member):
@@ -924,13 +927,13 @@ class Moderation(commands.Cog):
             return
         db = await get_db()
         rows = await db.execute_fetchall(
-            "SELECT * FROM mod_cases WHERE user_id = ? ORDER BY id DESC LIMIT 25",
+            "SELECT * FROM mod_cases WHERE user_id = ? ORDER BY id DESC LIMIT 15",
             (user.id,),
         )
         if not rows:
             await ctx.send(f"No moderation cases for {user.mention}.")
             return
-        embed = discord.Embed(title=f"Mod Logs | {user.display_name}", color=0x2B2D31)
+        embed = member_embed(user, "Mod Logs")
         for row in rows:
             status = "Appealed" if await _has_appeal(row["id"]) else ("Active" if row["active"] else "Inactive")
             embed.add_field(

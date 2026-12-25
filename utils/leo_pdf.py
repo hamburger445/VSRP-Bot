@@ -9,7 +9,6 @@ from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
 from utils.leo_case import format_case_number
-from utils.leo_forms import parse_form_json
 
 
 def _x(flag: Any) -> str:
@@ -180,11 +179,3 @@ def pdf_file(data: bytes, filename: str):
     import discord
 
     return discord.File(io.BytesIO(data), filename=filename)
-
-
-def form_from_row(row: dict[str, Any] | None) -> dict[str, Any]:
-    if not row:
-        return {}
-    if isinstance(row.get("form"), dict):
-        return row["form"]
-    return parse_form_json(row.get("form_json"))

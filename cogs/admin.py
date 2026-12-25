@@ -8,6 +8,8 @@ from utils.helpers import log_action
 from utils.core import load_config
 from utils.database import DatabaseError, DatabaseTimeoutError, get_db
 from utils.core import defer, reply
+from utils.economy import EconomyError, ensure_account, modify_wallet, set_balances
+from utils.embeds import member_embed
 from utils.permissions import is_staff
 from utils.helpers import (
     notify_account_frozen,
@@ -21,6 +23,97 @@ from utils.tickets import check_registration_allowed
 from utils.users import ensure_user, set_license_suspended, sync_member_roles
 
 
+def _when(value: datetime | None) -> str:
+    return f"<t:{int(value.timestamp())}:D>" if value else "Unknown"
+
+
+async def _overview_embed(member: discord.Member) -> discord.Embed:
+    db = await get_db()
+
+    async def rows(sql: str) -> list[dict]:
+        return await db.execute_fetchall(sql, (member.id,))
+
+    user = await db.execute_fetchone("SELECT verified_at FROM users WHERE user_id = ?", (member.id,))
+    apps = [r["status"] for r in await rows("SELECT status FROM applications WHERE user_id = ?")]
+    tickets = [r["status"] for r in await rows("SELECT status FROM support_tickets WHERE user_id = ?")]
+    cases = await rows("SELECT action_type, active FROM mod_cases WHERE user_id = ?")
+    kinds = [c["action_type"] for c in cases]
+    bans = sum(kinds.count(k) for k in ("softban", "hardban", "ban", "modban"))
+
+    departments = load_config().get("roles", {}).get("departments", {}) or {}
+    dept_ids = {int(v) for v in departments.values() if isinstance(v, int) and v}
+    dept_roles = [r.mention for r in member.roles if r.id in dept_ids]
+    verified_at = user.get("verified_at") if user else None
+
+    embed = member_embed(member, "Member Overview")
+    embed.set_thumbnail(url=member.display_avatar.url)
+    embed.add_field(name="Account", value=f"{member.mention}\n`{member.id}`")
+    embed.add_field(name="Created", value=_when(member.created_at))
+    embed.add_field(name="Joined", value=_when(member.joined_at))
+    embed.add_field(name="Verified", value=_when(verified_at) if verified_at else "No")
+    embed.add_field(name="Highest Role", value=member.top_role.mention)
+    embed.add_field(name="Departments", value=", ".join(dept_roles)[:1024] or "None")
+    embed.add_field(
+        name="Applications",
+        value=f"{apps.count('pending')} pending\n{apps.count('accepted')} accepted\n{apps.count('denied')} denied",
+    )
+    embed.add_field(name="Support Tickets", value=f"{tickets.count('open')} open\n{tickets.count('closed')} closed")
+    embed.add_field(
+        name="Moderation",
+        value=f"{kinds.count('warn')} warnings\n{kinds.count('strike')} strikes\n{bans} bans\n{len(cases)} cases total",
+    )
+    return embed
+
+
+class AdminView(discord.ui.View):
+    def __init__(self, member: discord.Member):
+        super().__init__(timeout=900)
+        self.member = member
+
+    async def _show(self, interaction: discord.Interaction, title: str, sql: str, line) -> None:
+        db = await get_db()
+        rows = await db.execute_fetchall(sql, (self.member.id,))
+        text = "\n".join(line(r) for r in rows) or "Nothing on record."
+        await reply(interaction, embed=member_embed(self.member, title, text[:4096]), ephemeral=True)
+
+    @discord.ui.button(label="Applications", style=discord.ButtonStyle.primary)
+    async def applications(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._show(
+            interaction,
+            "Applications",
+            "SELECT * FROM applications WHERE user_id = ? ORDER BY id DESC LIMIT 10",
+            lambda r: f"**#{r['id']}** {r['status'].title()}, {_when(r['created_at'])}"
+            + (f"\n{r['review_reason'][:200]}" if r.get("review_reason") else ""),
+        )
+
+    @discord.ui.button(label="Tickets", style=discord.ButtonStyle.primary)
+    async def tickets(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._show(
+            interaction,
+            "Support Tickets",
+            "SELECT * FROM support_tickets WHERE user_id = ? ORDER BY id DESC LIMIT 10",
+            lambda r: f"**#{r['id']}** {r['category'].title()}: {r['status'].title()}, {_when(r['created_at'])}",
+        )
+
+    @discord.ui.button(label="Moderation", style=discord.ButtonStyle.danger)
+    async def moderation(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self._show(
+            interaction,
+            "Moderation History",
+            "SELECT * FROM mod_cases WHERE user_id = ? ORDER BY id DESC LIMIT 10",
+            lambda r: f"**#{r['id']}** {r['action_type'].title()} by <@{r['moderator_id']}>, "
+            f"{_when(r['created_at'])}\n{r['reason'][:200]}",
+        )
+
+    @discord.ui.button(label="Refresh", style=discord.ButtonStyle.secondary)
+    async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.edit_message(embed=await _overview_embed(self.member), view=self)
+
+
+class PaymentError(Exception):
+    """A ticket that can't be paid. The text is shown to the member."""
+
+
 class Admin(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -28,184 +121,16 @@ class Admin(commands.Cog):
     @app_commands.command(name="adminview", description="View a complete overview for a member (staff only)")
     @app_commands.describe(member="Member to inspect")
     async def adminview(self, interaction: discord.Interaction, member: discord.Member):
-        # Restrict to role 1513623449715609800
-        required_role = 1513623449715609800
-        allowed = False
-        if isinstance(interaction.user, discord.Member):
-            for role in interaction.user.roles:
-                if role.id == required_role:
-                    allowed = True
-                    break
-        if not allowed:
-            embed = discord.Embed(title="Insufficient Permissions", description="You do not have permission to use this command.", color=0xE74C3C)
-            await interaction.response.send_message(embed=embed, ephemeral=True)
+        if not is_staff(interaction.user):
+            await reply(interaction, "Staff only.", ephemeral=True)
             return
-
-        await interaction.response.defer(ephemeral=True)
-
-        # Build overview embed
-        embed = discord.Embed(title="Member Overview", color=0x2B2D31)
-        embed.set_thumbnail(url=member.display_avatar.url if getattr(member, 'display_avatar', None) else member.avatar.url if member.avatar else None)
-        embed.add_field(name="Username", value=str(member), inline=True)
-        embed.add_field(name="Display Name", value=member.display_name or "N/A", inline=True)
-        embed.add_field(name="Discord ID", value=str(member.id), inline=True)
-        if member.created_at:
-            embed.add_field(name="Account Created", value=f"<t:{int(member.created_at.timestamp())}:F>", inline=True)
-        if member.joined_at:
-            embed.add_field(name="Server Join Date", value=f"<t:{int(member.joined_at.timestamp())}:F>", inline=True)
-        embed.add_field(name="Highest Role", value=member.top_role.name if member.top_role else "N/A", inline=True)
-        embed.add_field(name="Nickname", value=member.nick or "None", inline=True)
-        embed.add_field(name="Bot", value="Yes" if member.bot else "No", inline=True)
-
-        # Verification info
-        db = await get_db()
-        row = await db.execute_fetchone("SELECT verified_at FROM users WHERE user_id = ?", (member.id,))
-        verified = bool(row and row.get("verified_at"))
-        verified_at = row["verified_at"].strftime("%Y-%m-%d %H:%M UTC") if row and row.get("verified_at") else "N/A"
-        account_age_days = 0
-        if member.created_at:
-            from datetime import datetime, timezone
-
-            now = datetime.now(timezone.utc)
-            account_age_days = (now - member.created_at).days
-        meets_requirements = "Yes" if account_age_days >= 14 else "No"
-        embed.add_field(name="Verified", value="Yes" if verified else "No", inline=True)
-        embed.add_field(name="Verification Date", value=verified_at, inline=True)
-        embed.add_field(name="Account Age (days)", value=str(account_age_days), inline=True)
-        embed.add_field(name="Meets Verification Requirements", value=meets_requirements, inline=True)
-
-        # Applications summary
+        await defer(interaction, ephemeral=True)
         try:
-            apps = await db.execute_fetchall(
-                "SELECT id, status, created_at, review_reason FROM applications WHERE user_id = ? ORDER BY created_at DESC",
-                (member.id,),
-            )
-        except DatabaseError:
-            # review_reason column may not exist; fall back to a safe query
-            apps = await db.execute_fetchall(
-                "SELECT id, status, created_at FROM applications WHERE user_id = ? ORDER BY created_at DESC",
-                (member.id,),
-            )
-        total_apps = len(apps)
-        latest_app = apps[0] if apps else None
-        latest_date = latest_app["created_at"].strftime("%Y-%m-%d %H:%M UTC") if latest_app else "N/A"
-        status_counts = {"pending": 0, "accepted": 0, "denied": 0}
-        for a in apps:
-            status_counts[a["status"]] = status_counts.get(a["status"], 0) + 1
-        current_status = latest_app["status"] if latest_app else "Never Applied"
-        embed.add_field(name="Active Application", value=latest_app["id"] if latest_app and latest_app["status"] == "pending" else "None", inline=True)
-        embed.add_field(name="Total Applications", value=str(total_apps), inline=True)
-        embed.add_field(name="Latest Application Date", value=latest_date, inline=True)
-        embed.add_field(name="Application Statuses", value=f"Pending: {status_counts.get('pending',0)} • Accepted: {status_counts.get('accepted',0)} • Denied: {status_counts.get('denied',0)}", inline=False)
-        if latest_app and latest_app["status"] == "denied" and latest_app.get("review_reason"):
-            embed.add_field(name="Last Denial Reason", value=latest_app.get("review_reason") or "N/A", inline=False)
-
-        # Departments & roles
-        cfg = load_config()
-        dept_cfg = cfg.get("roles", {}).get("departments", {})
-        dept_role_ids = [int(v) for v in (dept_cfg.values() if isinstance(dept_cfg, dict) else []) if v]
-        member_role_ids = [r.id for r in member.roles]
-        dept_roles = [r.mention for r in member.roles if r.id in dept_role_ids]
-        staff_role_id = cfg.get("roles", {}).get("staff")
-        admin_role_id = cfg.get("roles", {}).get("admin")
-        leadership_roles = [r.mention for r in member.roles if r.id in (admin_role_id,)]
-        staff_roles = [r.mention for r in member.roles if r.id == staff_role_id]
-        embed.add_field(name="Department Roles", value=", ".join(dept_roles) or "None", inline=True)
-        embed.add_field(name="Leadership Roles", value=", ".join(leadership_roles) or "None", inline=True)
-        embed.add_field(name="Staff Roles", value=", ".join(staff_roles) or "None", inline=True)
-        embed.add_field(name="Total Department Roles", value=str(len(dept_roles)), inline=True)
-
-        # Support tickets
-        try:
-            tickets = await db.execute_fetchall(
-                "SELECT id, status, created_at, closed_by FROM support_tickets WHERE user_id = ? ORDER BY created_at DESC",
-                (member.id,),
-            )
-        except DatabaseError:
-            tickets = await db.execute_fetchall(
-                "SELECT id, status, created_at FROM support_tickets WHERE user_id = ? ORDER BY created_at DESC",
-                (member.id,),
-            )
-        total_tickets = len(tickets)
-        active_tickets = sum(1 for t in tickets if t["status"] == "open")
-        closed_tickets = sum(1 for t in tickets if t["status"] == "closed")
-        embed.add_field(name="Tickets Opened", value=str(total_tickets), inline=True)
-        embed.add_field(name="Active Tickets", value=str(active_tickets), inline=True)
-        embed.add_field(name="Closed Tickets", value=str(closed_tickets), inline=True)
-
-        # Moderation history
-        warns = await db.execute_fetchone("SELECT COUNT(*) AS cnt FROM moderation_strikes WHERE user_id = ?", (member.id,))
-        bans = await db.execute_fetchone("SELECT COUNT(*) AS cnt FROM moderation_bans WHERE user_id = ?", (member.id,))
-        cases = await db.execute_fetchone("SELECT COUNT(*) AS cnt FROM mod_cases WHERE user_id = ?", (member.id,))
-        warns_cnt = warns["cnt"] if warns else 0
-        bans_cnt = bans["cnt"] if bans else 0
-        cases_cnt = cases["cnt"] if cases else 0
-        embed.add_field(name="Warnings", value=str(warns_cnt), inline=True)
-        embed.add_field(name="Bans", value=str(bans_cnt), inline=True)
-        embed.add_field(name="Mod Cases", value=str(cases_cnt), inline=True)
-
-        # Server activity (not tracked)
-        embed.add_field(name="Messages Sent", value="Not Tracked", inline=True)
-        embed.add_field(name="Last Recorded Activity", value="Not Tracked", inline=True)
-        embed.add_field(name="Applications Submitted", value=str(total_apps), inline=True)
-        embed.add_field(name="Tickets Created", value=str(total_tickets), inline=True)
-
-        # Buttons: Refresh, Applications, Tickets, Moderation
-        class AdminView(discord.ui.View):
-            def __init__(self, owner_id: int, target_member: discord.Member):
-                super().__init__(timeout=300)
-                self.owner_id = owner_id
-                self.target_member = target_member
-
-            async def interaction_check(self, inter: discord.Interaction) -> bool:
-                return inter.user.id == self.owner_id
-
-            @discord.ui.button(label="Refresh", style=discord.ButtonStyle.secondary)
-            async def refresh(self, inter: discord.Interaction, button: discord.ui.Button):
-                await inter.response.defer(ephemeral=True)
-                # simply regenerate main embed
-                await inter.followup.send("Refreshed.", ephemeral=True)
-
-            @discord.ui.button(label="Applications", style=discord.ButtonStyle.primary)
-            async def applications(self, inter: discord.Interaction, button: discord.ui.Button):
-                await inter.response.defer(ephemeral=True)
-                rows = apps
-                if not rows:
-                    await inter.followup.send("No applications found.", ephemeral=True)
-                    return
-                # build list
-                lines = []
-                for a in rows[:10]:
-                    lines.append(f"ID: {a['id']} • {a['status'].title()} • {a['created_at'].strftime('%Y-%m-%d %H:%M UTC')}" + (f" • Denial: {a.get('review_reason')}" if a.get('review_reason') else ""))
-                text = "\n".join(lines)
-                await inter.followup.send(embed=discord.Embed(title="Applications", description=text, color=0x2B2D31), ephemeral=True)
-
-            @discord.ui.button(label="Tickets", style=discord.ButtonStyle.primary)
-            async def tickets_btn(self, inter: discord.Interaction, button: discord.ui.Button):
-                await inter.response.defer(ephemeral=True)
-                rows = tickets
-                if not rows:
-                    await inter.followup.send("No tickets found.", ephemeral=True)
-                    return
-                lines = []
-                for t in rows[:10]:
-                    lines.append(f"ID: {t['id']} • {t['status'].title()} • {t['created_at'].strftime('%Y-%m-%d %H:%M UTC')}")
-                await inter.followup.send(embed=discord.Embed(title="Support Tickets", description="\n".join(lines), color=0x2B2D31), ephemeral=True)
-
-            @discord.ui.button(label="Moderation", style=discord.ButtonStyle.danger)
-            async def moderation_btn(self, inter: discord.Interaction, button: discord.ui.Button):
-                await inter.response.defer(ephemeral=True)
-                rows = await db.execute_fetchall("SELECT * FROM mod_cases WHERE user_id = ? ORDER BY created_at DESC", (self.target_member.id,))
-                if not rows:
-                    await inter.followup.send("No moderation cases.", ephemeral=True)
-                    return
-                lines = []
-                for r in rows[:10]:
-                    lines.append(f"Case {r['id']} • {r['action_type']} • {r['created_at'].strftime('%Y-%m-%d %H:%M UTC')} • By: <@{r['moderator_id']}>")
-                await inter.followup.send(embed=discord.Embed(title="Moderation History", description="\n".join(lines), color=0xE74C3C), ephemeral=True)
-
-        view = AdminView(interaction.user.id, member)
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+            embed = await _overview_embed(member)
+        except (DatabaseTimeoutError, DatabaseError):
+            await reply(interaction, "Database error. Please try again.", ephemeral=True)
+            return
+        await reply(interaction, embed=embed, view=AdminView(member), ephemeral=True)
 
     def _max_vehicles(self) -> int:
         return load_config().get("vehicles", {}).get("max_per_member", 5)
@@ -214,49 +139,41 @@ class Admin(commands.Cog):
     @app_commands.describe(ticket_id="Ticket ID to pay")
     async def pay_ticket(self, interaction: discord.Interaction, ticket_id: int):
         await defer(interaction, ephemeral=True)
+        user_id = interaction.user.id
         try:
+            await ensure_account(user_id)
             db = await get_db()
-            pool = db._pool  # noqa: SLF001
-            async with pool.acquire() as conn:
+            async with db._pool.acquire() as conn:  # noqa: SLF001
                 async with conn.transaction():
                     ticket = await conn.fetchrow(
-                        """
-                        SELECT * FROM citation_tickets
-                        WHERE id = $1 AND user_id = $2 FOR UPDATE
-                        """,
+                        "SELECT * FROM citation_tickets WHERE id = $1 AND user_id = $2 FOR UPDATE",
                         ticket_id,
-                        interaction.user.id,
+                        user_id,
                     )
                     if not ticket:
-                        await reply(interaction, "Ticket not found.", ephemeral=True)
-                        return
+                        raise PaymentError("Ticket not found. Ticket IDs are listed under Citations in `/profile`.")
                     if ticket["payment_status"] == "paid":
-                        await reply(interaction, "This ticket is already paid.", ephemeral=True)
-                        return
+                        raise PaymentError("This ticket is already paid.")
+                    fine = ticket["fine"]
                     account = await conn.fetchrow(
-                        "SELECT wallet, frozen FROM economy_accounts WHERE user_id = $1 FOR UPDATE",
-                        interaction.user.id,
+                        "SELECT wallet, frozen FROM economy_accounts WHERE user_id = $1 FOR UPDATE", user_id
                     )
-                    if not account or account["frozen"]:
-                        await reply(interaction, "Account unavailable.", ephemeral=True)
-                        return
-                    if account["wallet"] < ticket["fine"]:
-                        await reply(interaction, "Insufficient funds to pay this ticket.", ephemeral=True)
-                        return
-                    new_balance = account["wallet"] - ticket["fine"]
+                    if account["frozen"]:
+                        raise PaymentError("Your account is frozen.")
+                    balance = account["wallet"] - fine
+                    if balance < 0:
+                        raise PaymentError(f"You need ${fine:,} but only have ${account['wallet']:,}.")
                     await conn.execute(
-                        "UPDATE economy_accounts SET wallet = $1 WHERE user_id = $2",
-                        new_balance,
-                        interaction.user.id,
+                        "UPDATE economy_accounts SET wallet = $1 WHERE user_id = $2", balance, user_id
                     )
                     await conn.execute(
                         """
                         INSERT INTO economy_transactions (user_id, tx_type, amount, balance_after, description)
                         VALUES ($1, 'ticket_payment', $2, $3, $4)
                         """,
-                        interaction.user.id,
-                        -ticket["fine"],
-                        new_balance,
+                        user_id,
+                        -fine,
+                        balance,
                         f"Paid ticket #{ticket_id}",
                     )
                     await conn.execute(
@@ -264,14 +181,13 @@ class Admin(commands.Cog):
                         ticket_id,
                     )
                     unpaid = await conn.fetchval(
-                        """
-                        SELECT COUNT(*) FROM citation_tickets
-                        WHERE user_id = $1 AND payment_status = 'unpaid'
-                        """,
-                        interaction.user.id,
+                        "SELECT COUNT(*) FROM citation_tickets WHERE user_id = $1 AND payment_status = 'unpaid'",
+                        user_id,
                     )
-            fine = ticket["fine"]
             all_paid = unpaid == 0
+        except PaymentError as exc:
+            await reply(interaction, str(exc), ephemeral=True)
+            return
         except (DatabaseTimeoutError, DatabaseError):
             await reply(interaction, "Database error. Please try again.", ephemeral=True)
             return
@@ -435,15 +351,16 @@ class Admin(commands.Cog):
     economyadmin = app_commands.Group(name="economyadmin", description="Economy management (staff only)")
 
     @economyadmin.command(name="add", description="Add money to a user's wallet")
-    async def eco_add(self, interaction: discord.Interaction, member: discord.Member, amount: int):
+    async def eco_add(self, interaction: discord.Interaction, member: discord.Member, amount: app_commands.Range[int, 1]):
         if not is_staff(interaction.user):
             await reply(interaction, "Staff only.", ephemeral=True)
             return
         await defer(interaction, ephemeral=True)
         try:
-            from utils.economy import modify_wallet
-
             await modify_wallet(member.id, amount, "admin_add", f"Added by {interaction.user.id}")
+        except EconomyError as exc:
+            await reply(interaction, str(exc), ephemeral=True)
+            return
         except (DatabaseTimeoutError, DatabaseError):
             await reply(interaction, "Database error.", ephemeral=True)
             return
@@ -461,15 +378,16 @@ class Admin(commands.Cog):
         await reply(interaction, f"Added ${amount:,} to {member.mention}'s wallet.", ephemeral=True)
 
     @economyadmin.command(name="remove", description="Remove money from a user's wallet")
-    async def eco_remove(self, interaction: discord.Interaction, member: discord.Member, amount: int):
+    async def eco_remove(self, interaction: discord.Interaction, member: discord.Member, amount: app_commands.Range[int, 1]):
         if not is_staff(interaction.user):
             await reply(interaction, "Staff only.", ephemeral=True)
             return
         await defer(interaction, ephemeral=True)
         try:
-            from utils.economy import modify_wallet
-
             await modify_wallet(member.id, -amount, "admin_remove", f"Removed by {interaction.user.id}")
+        except EconomyError as exc:
+            await reply(interaction, str(exc), ephemeral=True)
+            return
         except (DatabaseTimeoutError, DatabaseError):
             await reply(interaction, "Database error.", ephemeral=True)
             return
@@ -493,8 +411,6 @@ class Admin(commands.Cog):
             return
         await defer(interaction, ephemeral=True)
         try:
-            from utils.economy import set_balances
-
             await set_balances(member.id, frozen=True)
         except (DatabaseTimeoutError, DatabaseError):
             await reply(interaction, "Database error.", ephemeral=True)
@@ -517,8 +433,6 @@ class Admin(commands.Cog):
             return
         await defer(interaction, ephemeral=True)
         try:
-            from utils.economy import set_balances
-
             await set_balances(member.id, frozen=False)
         except (DatabaseTimeoutError, DatabaseError):
             await reply(interaction, "Database error.", ephemeral=True)
@@ -614,7 +528,10 @@ class Admin(commands.Cog):
             await reply(interaction, "Failed to post the update. Please try again later.", ephemeral=True)
             return
 
-        await reply(interaction, "Successfully posted the update.", ephemeral=True)
+        note = "Update posted."
+        if ping and not updates_role_id:
+            note += " Nobody was pinged, because `roles.updates` is not set in config.yaml."
+        await reply(interaction, note, ephemeral=True)
 
 
 async def setup(bot: commands.Bot):

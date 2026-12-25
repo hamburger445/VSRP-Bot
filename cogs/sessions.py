@@ -1,12 +1,18 @@
+import json
+import logging
+
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from utils.core import load_config
+from utils.core import format_datetime, get_state, load_config, set_state
 from utils.database import DatabaseError, DatabaseTimeoutError, get_db
 from utils.core import defer, reply
 from utils.permissions import is_session_host
 
+log = logging.getLogger("wcrp_bot.sessions")
+
+STATE_KEY = "rp_sessions"
 CHECK_EMOJI = "\N{WHITE HEAVY CHECK MARK}"
 
 
@@ -25,6 +31,21 @@ class Sessions(commands.Cog):
         self.bot = bot
         self._startups: dict[int, dict] = {}
         self._sessions: dict[int, dict] = {}
+
+    async def cog_load(self) -> None:
+        """Pick up votes and sessions that were running before a restart."""
+        try:
+            saved = json.loads(await get_state(STATE_KEY) or "{}")
+        except (DatabaseError, DatabaseTimeoutError, ValueError):
+            return
+        self._startups = {int(k): v for k, v in saved.get("startups", {}).items()}
+        self._sessions = {int(k): v for k, v in saved.get("sessions", {}).items()}
+
+    async def _save(self) -> None:
+        try:
+            await set_state(STATE_KEY, json.dumps({"startups": self._startups, "sessions": self._sessions}))
+        except (DatabaseError, DatabaseTimeoutError):
+            log.warning("Could not save session state")
 
     def _cfg(self) -> dict:
         return load_config()
@@ -87,6 +108,7 @@ class Sessions(commands.Cog):
             "required": reactions,
             "launched": False,
         }
+        await self._save()
 
         await reply(
             interaction,
@@ -159,6 +181,7 @@ class Sessions(commands.Cog):
             "vote_message_id": vote_message.id,
             "announce_message_id": announce.id,
         }
+        await self._save()
 
     async def _maybe_launch(self, message_id: int) -> None:
         startup = self._startups.get(message_id)
@@ -181,8 +204,17 @@ class Sessions(commands.Cog):
         if not reaction or reaction.count < startup["required"]:
             return
 
+        if startup.get("launched"):  # another reaction got here first
+            return
         startup["launched"] = True
         await self._launch_session(startup, message)
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
+        startup = self._startups.get(payload.message_id)
+        if startup and not startup.get("launched"):
+            del self._startups[payload.message_id]
+            await self._save()
 
     @commands.Cog.listener()
     async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent):
@@ -245,7 +277,8 @@ class Sessions(commands.Cog):
         for message_id, startup in list(self._startups.items()):
             if startup["guild_id"] == interaction.guild_id:
                 del self._startups[message_id]
-        del self._sessions[interaction.guild_id]
+        self._sessions.pop(interaction.guild_id, None)
+        await self._save()
 
         await reply(
             interaction,
@@ -287,7 +320,7 @@ class Sessions(commands.Cog):
         starter_name = starter.display_name if starter else "Unknown"
         await reply(
             interaction,
-            f"Session is marked active in database | Host: **{starter_name}** | Started: {row['started_at']}",
+            f"Session is marked active in database | Host: **{starter_name}** | Started: {format_datetime(row['started_at'])}",
             ephemeral=True,
         )
 

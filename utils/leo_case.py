@@ -17,7 +17,7 @@ async def allocate_case_number_on_conn(conn: asyncpg.Connection) -> str:
     row = await conn.fetchrow(
         """
         UPDATE bot_state
-        SET value = (value::int + 1)::text
+        SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)
         WHERE key = $1
         RETURNING value
         """,

@@ -45,18 +45,6 @@ async def get_user_row(db: Database, user_id: int) -> dict:
     }
 
 
-async def is_registration_suspended(user_id: int) -> bool:
-    db = await get_db()
-    row = await get_user_row(db, user_id)
-    return bool(row.get("registration_suspended"))
-
-
-async def is_license_suspended(user_id: int) -> bool:
-    db = await get_db()
-    row = await get_user_row(db, user_id)
-    return bool(row.get("license_suspended"))
-
-
 def license_is_valid(row: dict) -> bool:
     if row.get("license_suspended"):
         return False
@@ -254,6 +242,8 @@ async def sync_member_roles(client: discord.Client, guild: discord.Guild, user_i
     license_suspended_id = roles_cfg.get("license_suspended") or 0
     insured_id = roles_cfg.get("insured") or 0
     vehicle_registered_id = roles_cfg.get("vehicle_registered") or 0
+    if not any((licensed_id, license_suspended_id, insured_id, vehicle_registered_id)):
+        return
 
     member = guild.get_member(user_id)
     if not member:

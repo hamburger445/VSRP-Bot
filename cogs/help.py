@@ -30,7 +30,9 @@ def _help_sections() -> dict[str, dict]:
             "commands": [
                 ("/profile [user]", "View a profile dashboard with registrations, tickets, and more"),
                 ("/session-status", "Check if a roleplay session is active"),
-                ("/startup / /over", "Session management (staff)"),
+                ("/verify", "Verify your account"),
+                ("/apply [department]", "Apply for Civilian, WPD, WCSO, or WFD"),
+                ("/application-status", "See where your applications stand"),
             ],
         },
         "shifts": {
@@ -52,8 +54,8 @@ def _help_sections() -> dict[str, dict]:
                 ("/economy work", "Work a shift to earn money"),
                 ("/economy pay @user amount", "Pay another member"),
                 ("/economy leaderboard", "View the richest members"),
-                ("/shop", "Browse and buy from the shop (buttons)"),
-                ("/blackjack amount", "Play a hand of blackjack"),
+                ("/shop", "Buy your license, insurance, and renewals"),
+                ("/blackjack bet", "Play a hand of blackjack"),
             ],
         },
         "registration": {
@@ -76,8 +78,6 @@ def _help_sections() -> dict[str, dict]:
                 ("/serve-warrant @user", "Mark a warrant served (permanent record)"),
                 ("/removewarrant warrant_id", "Clear an active warrant"),
                 ("/warrant-check @user", "Warrant history with status"),
-                ("/apply [department]", "Apply_civilian, WPD, WCSO, or WFD"),
-                ("/application-status", "All department applications & status"),
                 ("/pager send department message", "Page a department"),
                 ("/leo-panel", "Open the law enforcement panel"),
             ],
@@ -101,14 +101,13 @@ def _help_sections() -> dict[str, dict]:
             "commands": [
                 ("/startup reactions", "Start a session vote with check reactions"),
                 ("/over", "End the session and purge the startup channel"),
-                ("/ticket-panel", "Post the support ticket panel"),
-                ("/info-panel", "Post the server information panel"),
-                ("/post-rules", "Post server rules to the rules channel"),
+                ("/adminview @user", "Full overview of a member"),
+                ("/application review id", "Open an application, or repost it for review"),
+                ("/update", "Post an official update (updates role)"),
                 ("/strike @user", "Issue a strike (modal, creates case + appeal button)"),
                 ("/softban @user", "Softban (banned role, appealable; posts notice embed)"),
                 ("/hardban @user", "Permanent server ban (not appealable)"),
                 ("/modban @user", "Alias for /softban"),
-                ("/dept-ping-panel", "Post the department pager panel"),
                 ("/reactionrole create", "Create a reaction role panel"),
                 ("/reactionrole add", "Add an emoji-to-role mapping"),
                 ("/reactionrole remove", "Remove an emoji mapping"),
@@ -144,6 +143,7 @@ def _help_sections() -> dict[str, dict]:
             "description": "Owner-only management",
             "visible": lambda m: is_owner(m),
             "commands": [
+                ("/pd setup", "Wipe and rebuild the PD server (PD server, Administrator)"),
                 ("/owner-panel @user", "Open the owner management panel"),
                 ("/say message [channel]", "Make the bot say something"),
             ],
@@ -162,7 +162,7 @@ def _section_embed(section_id: str) -> discord.Embed:
     embed = discord.Embed(
         title=f"Help | {section['label']}",
         description=section["description"],
-        color=0x2B2D31,
+        color=0x3498DB,
     )
     body = "\n\n".join(lines)
     if len(body) <= 4096:

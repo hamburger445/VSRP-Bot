@@ -61,10 +61,8 @@ SUPERVISION = COMMAND + ("Sergeant", "Corporal")
 SWORN = SUPERVISION + ("Police Officer",)
 PATROL_ACCESS = SWORN + ("Municipal PD Academy", "Patrol Division")
 RECRUITMENT_STAFF = COMMAND + ("Training Division",)
-IA_ACCESS = ("Chief of Police", "Deputy Chief", "Internal Affairs")
 TRAINING_VOICE = ("Training Division", "Field Training Officer", "Municipal PD Academy", "Cadet") + COMMAND
 ACADEMY_VIEWERS = ("Cadet", "Civilian", "Department Support", "Municipal PD Academy")
-INFO_STAFF = COMMAND + ("Training Division",)
 SUPERVISION_PERSONNEL = SUPERVISION + ("Training Division", "Field Training Officer")
 
 INFO_VIEWERS = (
@@ -221,10 +219,6 @@ def _text_comm_supervisor() -> discord.PermissionOverwrite:
     return ow
 
 
-def _text_comm_command() -> discord.PermissionOverwrite:
-    return _text_comm_supervisor()
-
-
 def _text_log_view() -> discord.PermissionOverwrite:
     return discord.PermissionOverwrite(
         view_channel=True,
@@ -284,38 +278,6 @@ def _voice_training() -> discord.PermissionOverwrite:
         connect=True,
         speak=True,
         stream=True,
-        use_voice_activation=True,
-        use_soundboard=False,
-        use_external_sounds=False,
-        priority_speaker=False,
-        mute_members=False,
-        deafen_members=False,
-        move_members=False,
-    )
-
-
-def _voice_command() -> discord.PermissionOverwrite:
-    return discord.PermissionOverwrite(
-        view_channel=True,
-        connect=True,
-        speak=True,
-        stream=True,
-        use_voice_activation=True,
-        use_soundboard=True,
-        use_external_sounds=True,
-        priority_speaker=True,
-        mute_members=True,
-        deafen_members=True,
-        move_members=True,
-    )
-
-
-def _voice_afk() -> discord.PermissionOverwrite:
-    return discord.PermissionOverwrite(
-        view_channel=True,
-        connect=True,
-        speak=False,
-        stream=False,
         use_voice_activation=True,
         use_soundboard=False,
         use_external_sounds=False,

@@ -1,37 +1,71 @@
 # WCRP Discord Bot
 
-Python Discord bot for urban roleplay servers. Uses a GitHub JSON database by default and interactive dashboards.
+Discord bot for Wythe County Roleplay: economy, registration, law enforcement, tickets, applications, moderation, sessions, and shifts. `/help` in Discord shows each member the commands they can use.
 
-## Main Commands
+## Commands
 
-| Command | Description |
-|---------|-------------|
-| `-ban` `-kick` `-mute` `-unmute` `-unban` `-warn` `-purge` | Moderation (staff, prefix `-`) |
-| `/profile [user]` | Public profile dashboard with buttons |
-| `/balance` `/daily` `/work` `/pay` `/leaderboard` | Economy |
-| `/blackjack` `/shop` `/shopbuy` | Games and shop |
-| `/ticket` `/payticket` `/warrant` `/removewarrant` | Citations and warrants |
-| `/registervehicle` `/registertrailer` | Staff registrations |
-| `/economyadmin` | Staff economy tools |
-| `/owner-panel` | Owner management panel |
-| `/help` | Command list by your rank (dropdown) |
-| `/startup` `/over` `/session-status` | Sessions (staff) |
-| `/ticket-panel` `/info-panel` `/dept-ping-panel` | Staff setup panels |
+### Everyone (main server)
 
-## Profile Dashboard
+| Command | What it does |
+|---------|--------------|
+| `/help` | Commands you can use |
+| `/profile [user]` | License, insurance, vehicles, trailers, citations, warrants, economy |
+| `/shop` | Buy a license, insurance, vehicle renewals, and buy backs |
+| `/registervehicle` `/registertrailer` | Add a vehicle or trailer |
+| `/payticket` | Pay a citation |
+| `/economy balance` `daily` `work` `pay` `leaderboard` | Money |
+| `/blackjack` | Bet on a hand |
+| `/verify` | Verify your account |
+| `/apply` `/application-status` | Department and civilian applications |
+| `/session-status` | Is a session running? |
 
-`/profile` posts a **public** embed with buttons:
+### Law enforcement
 
-- **Registrations** — vehicle dropdown with full details
-- **Tickets** — citation tickets, fines, payment status
-- **Trailers** — trailer dropdown with details
-- **Warrants** — active and cleared warrants
-- **Economy** — balances, net worth, transaction history
+| Command | What it does |
+|---------|--------------|
+| `/leo-panel` | Buttons for everything below |
+| `/citation` | Issue a citation |
+| `/warrant` `/serve-warrant` `/removewarrant` `/warrant-check` | Warrants |
+| `/pager send` | Page a department |
 
-## Ticket Enforcement
+### Staff
 
-- **5 unpaid tickets** — registration suspended + DM
-- **7 unpaid tickets** — automatic warrant + DM
+| Command | What it does |
+|---------|--------------|
+| `/startup` `/over` | Start and end sessions |
+| `/adminview` | Full overview of a member |
+| `/application review` | Open or repost an application |
+| `/economyadmin add` `remove` `freeze` `unfreeze` | Manage accounts |
+| `/reactionrole create` `add` `remove` | Reaction roles |
+| `/update` | Post an official update |
+| `/strike` `/softban` `/modban` `/hardban` `/unban` | Moderation forms |
+| `-warn` `-kick` `-mute` `-unmute` `-softban` `-ban` `-hardban` `-unban` `-purge` | Moderation |
+| `-modlogs` `-case` `-case delete` `-reason` | Case records |
+
+### Fire and police servers
+
+| Command | What it does |
+|---------|--------------|
+| `/shift manage` | Start, break, and stop your shift |
+| `/shift admin` | Manage someone else's shift |
+
+### Admins and owners
+
+| Command | What it does |
+|---------|--------------|
+| `/setup-permissions` `-role` | Choose which roles can do what |
+| `/setup-soft-ban` | Lock the banned role to the appeal channels |
+| `/sync` `-sync` | Refresh slash commands |
+| `/owner-panel` `/say` | Owners only |
+| `/pd setup` | **Wipes** and rebuilds the PD server |
+
+## Automatic features
+
+- Panels stay posted: support tickets, verification, applications, server info, rules, department pager
+- ER:LC server status, welcome messages, and pending roles for new members
+- Licenses, insurance, and vehicle registrations expire on their own
+- 5 unpaid citations suspend the license; 7 create a warrant
+- A second softban becomes a hardban
 
 ## Setup
 
@@ -47,13 +81,13 @@ Python Discord bot for urban roleplay servers. Uses a GitHub JSON database by de
 
 Code lives at [hamburger445/VSRP-Bot](https://github.com/hamburger445/VSRP-Bot).
 
-When `GITHUB_TOKEN` is set, permission changes from `/setup-permissions` and `-role` are also saved to JSON files in the repo (`data/guild_permissions/`).
+When `GITHUB_TOKEN` is set, permission changes from `/setup-permissions` and `-role` are also saved to JSON files on the data branch (`data/guild_permissions/`).
 
 **Never commit `.env` or tokens to GitHub.**
 
 ## Database
 
-With `BOT_DATABASE=github` and `GITHUB_TOKEN`, the bot stores records as JSON in the repo (`data/cad/db.json` on the `cad-data` branch by default) so Neon/Postgres is not required. Guild permission mirrors still use `data/guild_permissions/` on the configured GitHub branch.
+With `BOT_DATABASE=github` and `GITHUB_TOKEN`, the bot stores records as JSON in the repo (`data/cad/db.json` on the `cad-data` branch by default) so Neon/Postgres is not required. Guild permission mirrors go to `data/guild_permissions/` on the same branch.
 
 `/citation`, `/warrant`, and `/serve-warrant` are filled in Discord. Citations go on the record immediately; warrants attach a PDF for LEO/staff review.
 

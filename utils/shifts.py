@@ -198,9 +198,9 @@ async def list_user_shifts(guild_id: int, user_id: int, limit: int = 25) -> list
     )
 
 
-async def delete_shift(shift_id: int) -> tuple[bool, str]:
+async def delete_shift(guild_id: int, shift_id: int) -> tuple[bool, str]:
     db = await get_db()
-    row = await db.execute_fetchone("SELECT id FROM shift_sessions WHERE id = ? AND deleted = 0", (shift_id,))
+    row = await db.execute_fetchone("SELECT id FROM shift_sessions WHERE id = ? AND guild_id = ? AND deleted = 0", (shift_id, guild_id))
     if not row:
         return False, "Shift not found."
     await db.execute("UPDATE shift_sessions SET deleted = 1 WHERE id = ?", (shift_id,))
@@ -208,9 +208,9 @@ async def delete_shift(shift_id: int) -> tuple[bool, str]:
     return True, f"Shift #{shift_id} deleted."
 
 
-async def edit_shift_duration(shift_id: int, minutes: int) -> tuple[bool, str]:
+async def edit_shift_duration(guild_id: int, shift_id: int, minutes: int) -> tuple[bool, str]:
     db = await get_db()
-    row = await db.execute_fetchone("SELECT * FROM shift_sessions WHERE id = ? AND deleted = 0", (shift_id,))
+    row = await db.execute_fetchone("SELECT * FROM shift_sessions WHERE id = ? AND guild_id = ? AND deleted = 0", (shift_id, guild_id))
     if not row:
         return False, "Shift not found."
     adjust = int(minutes) * 60
@@ -220,11 +220,3 @@ async def edit_shift_duration(shift_id: int, minutes: int) -> tuple[bool, str]:
     )
     await db.commit()
     return True, f"Shift #{shift_id} duration adjusted by {minutes} minute(s)."
-
-
-async def get_shift(shift_id: int) -> dict | None:
-    db = await get_db()
-    return await db.execute_fetchone(
-        "SELECT * FROM shift_sessions WHERE id = ? AND deleted = 0",
-        (shift_id,),
-    )

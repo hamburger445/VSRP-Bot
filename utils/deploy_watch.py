@@ -74,8 +74,15 @@ async def fetch_head_sha() -> str | None:
     return str(sha) if sha else None
 
 
-def request_restart(new_sha: str) -> None:
+async def request_restart(new_sha: str) -> None:
     log.warning("New GitHub commit %s — exiting %s so WispByte can pull and restart", new_sha[:12], RESTART_CODE)
+    from utils.database import close_db
+
+    try:
+        # os._exit skips cleanup, so save pending data first.
+        await asyncio.wait_for(close_db(), timeout=30)
+    except Exception:
+        log.exception("Could not save the database before restarting")
     os._exit(RESTART_CODE)
 
 
@@ -97,5 +104,5 @@ async def deploy_watch_loop() -> None:
                 if not current:
                     current = head
                 elif head != current:
-                    request_restart(head)
+                    await request_restart(head)
         await asyncio.sleep(interval)

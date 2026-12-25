@@ -19,9 +19,6 @@ CITATION_AGENCIES = (
 WARRANT_TYPES = ("Arrest", "Search")
 CHARGE_CLASSES = ("Felony", "Misdemeanor")
 JURISDICTIONS = ("State", "County")
-YES_NO = ("Yes", "No")
-SEX_OPTIONS = ("M", "F")
-RACE_OPTIONS = ("Black", "White", "Hispanic", "Asian", "Native American", "Other")
 COURT_TYPES = (
     "General District Court (Traffic)",
     "General District Court (Criminal)",

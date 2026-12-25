@@ -227,10 +227,6 @@ async def load_guild_permissions(guild_id: int) -> dict[str, list[int]]:
     return perms
 
 
-def invalidate_guild_permissions(guild_id: int) -> None:
-    _cache.pop(guild_id, None)
-
-
 async def save_guild_permissions(guild_id: int, permissions: dict[str, list[int]]) -> None:
     normalized = _normalize_permissions(permissions)
     db = await get_db()
@@ -380,24 +376,6 @@ def has_permission(member: discord.Member, key: str) -> bool:
     return False
 
 
-async def has_permission_async(member: discord.Member, key: str) -> bool:
-    if is_god(member):
-        return True
-    if member.guild_permissions.administrator:
-        return True
-
-    perms = await load_guild_permissions(member.guild.id)
-    if _role_match(member, perms.get("admin", [])):
-        return True
-    if key == "admin":
-        return _role_match(member, perms.get("admin", []))
-    if _role_match(member, perms.get(key, [])):
-        return True
-    if key == "warn" and _role_match(member, perms.get("moderate", [])):
-        return True
-    return False
-
-
 def is_staff(member: discord.Member) -> bool:
     return (
         has_permission(member, "staff")
@@ -437,28 +415,9 @@ def can_leo(member: discord.Member) -> bool:
     return is_staff(member)
 
 
-def is_police(member: discord.Member) -> bool:
-    if is_god(member):
-        return True
-    police_roles = _department_role_ids("police1", "police2")
-    if not police_roles:
-        return False
-    return bool(_member_role_ids(member) & police_roles)
-
-
 def is_leo(member: discord.Member) -> bool:
     return can_leo(member)
 
 
 def is_session_host(member: discord.Member) -> bool:
     return has_permission(member, "sessions") or is_staff(member)
-
-
-def has_role(member: discord.Member, role_key: str) -> bool:
-    if is_god(member):
-        return True
-    roles = load_config().get("roles", {})
-    role_id = roles.get(role_key)
-    if not role_id:
-        return member.guild_permissions.administrator
-    return any(r.id == role_id for r in member.roles)

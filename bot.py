@@ -1,7 +1,6 @@
 import asyncio
-
 import logging
-
+import signal
 import sys
 
 import discord
@@ -17,6 +16,7 @@ from utils.core import (
     materialize_config_from_example,
     main_guild_objects,
     pd_guild_objects,
+    reply,
     restrict_cog_guilds,
     shift_guild_objects,
     sync_app_commands,
@@ -127,7 +127,11 @@ class WCRPBot(commands.Bot):
             if isinstance(original, discord.NotFound):
                 log.warning("Slash command expired before reply (Discord 10062)")
                 return
-            log.exception("Slash command error", exc_info=error)
+            log.error("Slash command error", exc_info=error)
+            try:
+                await reply(interaction, "Something went wrong with that command. Please try again.", ephemeral=True)
+            except discord.HTTPException:
+                pass
 
         failed_cogs: list[str] = []
         for cog in COGS:
@@ -162,6 +166,37 @@ class WCRPBot(commands.Bot):
         if results is not None:
             log.info("Startup slash sync: %s", format_sync_summary(results).replace("**", ""))
         self._resynced_commands = True
+
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        """Answer buttons and forms that nothing else answered (expired or crashed).
+
+        Discord gives up after 3 seconds and shows "This interaction failed".
+        """
+        if interaction.type not in (discord.InteractionType.component, discord.InteractionType.modal_submit):
+            return
+        await asyncio.sleep(2.2)
+        if interaction.response.is_done():
+            return
+        try:
+            await interaction.response.send_message(
+                "That menu has expired. Please run the command again.", ephemeral=True
+            )
+        except (discord.HTTPException, discord.InteractionResponded):
+            pass
+
+    async def on_command_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
+        if isinstance(error, (commands.CommandNotFound, commands.CheckFailure)):
+            return
+        if isinstance(error, (commands.MissingRequiredArgument, commands.BadArgument)):
+            usage = f"`{ctx.prefix}{ctx.command.qualified_name} {ctx.command.signature}`"
+            text = f"{error}\nUsage: {usage}"
+        else:
+            log.error("Prefix command error", exc_info=error)
+            text = "Something went wrong with that command. Please try again."
+        try:
+            await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
+        except discord.HTTPException:
+            pass
 
     async def _sync_commands(self, guild_ids: list[int]) -> dict[int, list[str]] | None:
         try:
@@ -247,6 +282,13 @@ class WCRPBot(commands.Bot):
 async def main():
     materialize_config_from_example()
     bot = WCRPBot()
+    try:
+        # Hosts stop the bot with SIGTERM. Close properly so pending data is saved.
+        asyncio.get_running_loop().add_signal_handler(
+            signal.SIGTERM, lambda: asyncio.ensure_future(bot.close())
+        )
+    except NotImplementedError:
+        pass  # Windows
     async with bot:
         await bot.start(get_token())
 

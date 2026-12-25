@@ -1,13 +1,11 @@
-import asyncio
 import discord
-from discord import app_commands
 from discord.ext import commands
 
-from utils.core import load_config, get_state, set_state
-from utils.database import DatabaseError, DatabaseTimeoutError
+from utils.core import load_config
+from utils.embeds import DANGER, SERVER_NAME, build_embed
 from utils.helpers import get_emoji
-from utils.permissions import is_staff
-from utils.verification import is_verified_user
+from utils.panels import is_panel_message, post_panel
+from utils.verification import is_verified_user, verification_channel_id
 
 
 class InfoSectionButton(discord.ui.Button):
@@ -40,16 +38,16 @@ class InfoSectionButton(discord.ui.Button):
         if self.section_id in {"departments", "applications"}:
             member = interaction.user
             if not isinstance(member, discord.Member) or not await is_verified_user(member):
-                embed = discord.Embed(
-                    title="Verification Required",
-                    description=(
+                embed = build_embed(
+                    "Verification Required",
+                    (
                         "You must verify your Discord account before you can access department information or civilian applications.\n\n"
-                        "Please complete verification in <#1250612127891197953>.\n\n"
+                        f"Please complete verification in <#{verification_channel_id()}>.\n\n"
                         "Once verified, you will automatically gain access to department information and applications."
                     ),
-                    color=0xE74C3C,
+                    DANGER,
+                    footer=SERVER_NAME,
                 )
-                embed.set_footer(text="WCRP Verification System")
                 await interaction.response.send_message(embed=embed, ephemeral=True)
                 return
 
@@ -78,11 +76,8 @@ class InfoPanel(commands.Cog):
 
     async def _ensure_posted(self):
         await self.bot.wait_until_ready()
-        try:
-            await asyncio.sleep(1)
-            await self.post_panels()
-        except Exception:
-            return
+        await self.post_info()
+        await self.post_rules()
 
     def _panel_config(self) -> dict:
         return load_config().get("info_panel", {})
@@ -95,120 +90,42 @@ class InfoPanel(commands.Cog):
         if link_only:
             self.bot.add_view(InfoPanelView(link_only))
 
-    async def post_panels(self):
-        cfg = self._panel_config()
-        sections = cfg.get("sections", {})
-        if sections:
-            channel_id = load_config().get("channels", {}).get("info_panel")
-            guild_id = load_config().get("guild", {}).get("id")
-            if channel_id and guild_id:
-                guild = self.bot.get_guild(int(guild_id))
-                if guild:
-                    channel = guild.get_channel(int(channel_id))
-                    if isinstance(channel, discord.TextChannel):
-                        embed = discord.Embed(
-                            title=cfg.get("title", "Server Information"),
-                            description=cfg.get("description", "Select a topic below."),
-                            color=cfg.get("color", 0x3498DB),
-                        )
-                        footer_text = cfg.get("footer", "Thank you for being a member of our community.")
-                        embed.set_footer(text=footer_text)
-                        view = InfoPanelView(sections)
-                        state_key = f"info_panel_message:{channel_id}"
-                        try:
-                            # try to fetch saved message id
-                            msg_id = await get_state(state_key)
-                            if msg_id:
-                                try:
-                                    msg = await channel.fetch_message(int(msg_id))
-                                    try:
-                                        await msg.edit(embed=embed, view=view)
-                                        return
-                                    except discord.NotFound:
-                                        pass
-                                except (discord.NotFound, discord.HTTPException, ValueError):
-                                    pass
-                            # scan recent messages for same embed title
-                            async for message in channel.history(limit=50):
-                                if message.author.id != self.bot.user.id or not message.embeds:
-                                    continue
-                                title = message.embeds[0].title or ""
-                                if title == cfg.get("title", "Server Information"):
-                                    try:
-                                        await message.edit(embed=embed, view=view)
-                                        await set_state(state_key, str(message.id))
-                                        return
-                                    except Exception:
-                                        break
-                            # send new
-                            msg = await channel.send(embed=embed, view=view)
-                            await set_state(state_key, str(msg.id))
-                        except (DatabaseError, DatabaseTimeoutError):
-                            # best-effort: send new message
-                            try:
-                                await channel.send(embed=embed, view=view)
-                            except Exception:
-                                pass
+    def _info_key(self) -> str:
+        return f"info_panel_message:{load_config().get('channels', {}).get('info_panel')}"
 
-        # Post rules panel if configured
-        rules_cfg = load_config().get("rules", {})
-        rules_channel_id = load_config().get("channels", {}).get("rules")
-        guild_id = load_config().get("guild", {}).get("id")
-        if rules_cfg and rules_channel_id and guild_id:
-            guild = self.bot.get_guild(int(guild_id))
-            if guild:
-                target = guild.get_channel(int(rules_channel_id))
-                if isinstance(target, discord.TextChannel):
-                    embed = discord.Embed(
-                        title=rules_cfg.get("title", "Server Rules"),
-                        description=rules_cfg.get("content", "Rules not configured yet."),
-                        color=rules_cfg.get("color", 0xE74C3C),
-                    )
-                    state_key = f"rules_panel_message:{rules_channel_id}"
-                    try:
-                        msg_id = await get_state(state_key)
-                        if msg_id:
-                            try:
-                                msg = await target.fetch_message(int(msg_id))
-                                try:
-                                    await msg.edit(embed=embed)
-                                    return
-                                except discord.NotFound:
-                                    pass
-                            except (discord.NotFound, discord.HTTPException, ValueError):
-                                pass
-                        async for message in target.history(limit=50):
-                            if message.author.id != self.bot.user.id or not message.embeds:
-                                continue
-                            title = message.embeds[0].title or ""
-                            if title == rules_cfg.get("title", "Server Rules"):
-                                try:
-                                    await message.edit(embed=embed)
-                                    await set_state(state_key, str(message.id))
-                                    return
-                                except Exception:
-                                    break
-                        msg = await target.send(embed=embed)
-                        await set_state(state_key, str(msg.id))
-                    except (DatabaseError, DatabaseTimeoutError):
-                        try:
-                            await target.send(embed=embed)
-                        except Exception:
-                            pass
+    def _rules_key(self) -> str:
+        return f"rules_panel_message:{load_config().get('channels', {}).get('rules')}"
+
+    async def post_info(self) -> None:
+        cfg = self._panel_config()
+        sections = cfg.get("sections") or {}
+        if not sections:
+            return
+        embed = build_embed(
+            cfg.get("title", "Server Information"),
+            cfg.get("description", "Select a topic below."),
+            footer=cfg.get("footer", "Thank you for being a member of our community."),
+        )
+        channel_id = load_config().get("channels", {}).get("info_panel")
+        await post_panel(self.bot, channel_id, self._info_key(), embed, InfoPanelView(sections))
+
+    async def post_rules(self) -> None:
+        cfg = load_config().get("rules") or {}
+        if not cfg:
+            return
+        embed = build_embed(
+            cfg.get("title", "Server Rules"),
+            cfg.get("content", "Rules not configured yet."),
+            cfg.get("color", DANGER),
+        )
+        await post_panel(self.bot, load_config().get("channels", {}).get("rules"), self._rules_key(), embed)
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
-        # If an info or rules panel was deleted, repost it
-        try:
-            channel_id = payload.channel_id
-            state_key_info = f"info_panel_message:{channel_id}"
-            state_key_rules = f"rules_panel_message:{channel_id}"
-            info_id = await get_state(state_key_info)
-            rules_id = await get_state(state_key_rules)
-            if str(payload.message_id) == str(info_id) or str(payload.message_id) == str(rules_id):
-                await self.post_panels()
-        except Exception:
-            return
+        if await is_panel_message(payload, self._info_key()):
+            await self.post_info()
+        elif await is_panel_message(payload, self._rules_key()):
+            await self.post_rules()
 
 
 async def setup(bot: commands.Bot):

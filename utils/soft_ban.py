@@ -37,6 +37,10 @@ SHIFT_BANNED_ROLE_COLOR = 0xFF0000
 SHIFT_BAN_INFRA_STATE_KEY = "shift_ban_infra_v1"
 
 
+class RoleAssignError(Exception):
+    """The bot's role is too low to give the roles back."""
+
+
 def soft_ban_record_guild_id() -> int:
     return main_guild_id()
 
@@ -110,7 +114,10 @@ async def consume_pending_unban_roles(member: discord.Member) -> bool:
     if not await get_state(key):
         return False
     await set_state(key, "")
-    await apply_unban_roles(member, reason="Unban restore on rejoin")
+    try:
+        await apply_unban_roles(member, reason="Unban restore on rejoin")
+    except (discord.HTTPException, RoleAssignError) as exc:
+        log.warning("Could not restore roles for %s: %s", member.id, exc)
     return True
 
 
@@ -151,8 +158,7 @@ async def apply_unban_roles(member: discord.Member, *, reason: str = "Ban lifted
             log.warning("Failed to add role %s to %s: %s", role_id, member.id, exc)
 
     if not assigned and unban_restore_role_ids():
-        raise discord.Forbidden(
-            None,
+        raise RoleAssignError(
             "No unban roles could be assigned. Move the bot role above the member, banned, and unban roles.",
         )
     return assigned
@@ -374,7 +380,7 @@ async def remove_soft_ban(
 
     try:
         assigned = await apply_unban_roles(member, reason=reason)
-    except discord.Forbidden:
+    except (discord.Forbidden, RoleAssignError):
         return False, "Cannot restore roles — move the bot role above the member/banned/unban roles."
     except discord.HTTPException as exc:
         return False, f"Failed to remove soft ban: {exc}"
@@ -420,7 +426,7 @@ async def full_unban(
     if member:
         try:
             assigned = await apply_unban_roles(member, reason=reason)
-        except discord.HTTPException as exc:
+        except (discord.HTTPException, RoleAssignError) as exc:
             return False, f"Unbanned from Discord but could not assign roles: {exc}"
         names = ", ".join(r.name for r in assigned) or "none (check hierarchy)"
         return True, f"Hard-unbanned {member.mention} and assigned: {names}."

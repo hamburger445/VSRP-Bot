@@ -5,7 +5,7 @@ import discord
 from discord.ext import commands
 
 from utils.core import is_main_guild, load_config
-from utils.verification import pending_verify_role_id, verification_channel_id
+from utils.verification import pending_verify_role_id, verification_channel_id, verified_role_id
 
 log = logging.getLogger("wcrp_bot.autorole")
 
@@ -128,8 +128,8 @@ class AutoRole(commands.Cog):
             log.warning("Configured guild %s not found for member role sync", guild_id)
             return
 
-        roles = [guild.get_role(role_id) for role_id in role_ids if role_id]
-        if not any(roles):
+        verify_role, app_role = (guild.get_role(role_id or 0) for role_id in role_ids)
+        if not (verify_role or app_role):
             log.warning("No configured member or pending roles found in guild %s", guild_id)
             return
 
@@ -142,7 +142,13 @@ class AutoRole(commands.Cog):
         for member in guild.members:
             if member.bot:
                 continue
-            for role in roles:
+            held = {r.id for r in member.roles}
+            wanted = []
+            if verified_role_id() not in held:
+                wanted.append(verify_role)
+            if self._member_role_id() not in held:
+                wanted.append(app_role)
+            for role in wanted:
                 if role and await self._assign_role(member, role):
                     assigned += 1
                     await asyncio.sleep(0.25)

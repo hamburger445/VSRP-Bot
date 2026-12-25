@@ -7,6 +7,7 @@ from utils.database import get_db
 from utils.core import format_datetime
 from utils.economy import get_transactions, set_balances
 from utils.core import defer, reply
+from utils.embeds import member_embed
 from utils.permissions import is_owner
 from utils.helpers import (
     notify_account_frozen,
@@ -132,7 +133,7 @@ class OwnerPanelView(discord.ui.View):
         if not txs:
             await reply(interaction, "No transactions.", ephemeral=True)
             return
-        embed = discord.Embed(title=f"Transactions | {self.target.display_name}", color=0x2B2D31)
+        embed = member_embed(self.target, "Transactions")
         for tx in txs:
             embed.add_field(
                 name=f"{tx['tx_type']} | ${tx['amount']:+,}",
@@ -155,10 +156,11 @@ class SetBalanceModal(discord.ui.Modal):
             await reply(interaction, "Owner only.", ephemeral=True)
             return
         try:
-            amount = int(self.amount_input.value)
+            amount = int(self.amount_input.value.replace(",", "").replace("$", "").strip())
         except ValueError:
             await reply(interaction, "Invalid amount.", ephemeral=True)
             return
+        await defer(interaction, ephemeral=True)
         kwargs = {self.field: amount}
         await set_balances(self.target.id, **kwargs)
         await log_action(
@@ -203,7 +205,7 @@ class OwnerPanel(commands.Cog):
         warrants = await db.execute_fetchone(
             "SELECT COUNT(*) AS cnt FROM warrants WHERE user_id = ? AND active = 1", (member.id,)
         )
-        embed = discord.Embed(title=f"Owner Panel | {member.display_name}", color=0x2B2D31)
+        embed = member_embed(member, "Owner Panel")
         embed.add_field(name="Vehicles", value=str(vehicles["cnt"]), inline=True)
         embed.add_field(name="Unpaid Tickets", value=str(tickets["cnt"]), inline=True)
         embed.add_field(name="Active Warrants", value=str(warrants["cnt"]), inline=True)

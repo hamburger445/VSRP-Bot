@@ -1,19 +1,35 @@
-import asyncio
+import logging
+
 import discord
 from discord import app_commands
 from discord.ext import commands
 
 from utils.embeds import build_embed, build_error_embed, build_success_embed
-from utils.permissions import is_staff
-from utils.core import reply, load_config, get_state, set_state
-from utils.database import DatabaseError, DatabaseTimeoutError
+from utils.core import defer, reply
+from utils.panels import is_panel_message, post_panel
 from utils.verification import (
     account_age_days,
     build_verification_embed,
     is_verified_user,
     mark_verified,
+    pending_verify_role_id,
     verification_channel_id,
+    verified_role_id,
 )
+
+log = logging.getLogger("wcrp_bot.verification")
+
+
+async def _update_verified_roles(member: discord.Member) -> None:
+    verified = member.guild.get_role(verified_role_id())
+    pending = member.guild.get_role(pending_verify_role_id() or 0)
+    try:
+        if verified and verified not in member.roles:
+            await member.add_roles(verified, reason="Verified")
+        if pending and pending in member.roles:
+            await member.remove_roles(pending, reason="Verified")
+    except discord.HTTPException:
+        log.warning("Could not update verification roles for %s", member.id)
 
 
 async def _process_verification(interaction: discord.Interaction) -> None:
@@ -68,6 +84,7 @@ async def _process_verification(interaction: discord.Interaction) -> None:
         )
         return
 
+    await defer(interaction, ephemeral=True)
     try:
         dm_embed = build_embed(
             title="Verification in Progress",
@@ -91,6 +108,7 @@ async def _process_verification(interaction: discord.Interaction) -> None:
         return
 
     await mark_verified(member.id)
+    await _update_verified_roles(member)
 
     success_embed = build_success_embed(
         title="Verified Successfully",
@@ -115,6 +133,15 @@ async def _process_verification(interaction: discord.Interaction) -> None:
     )
 
 
+class VerifyView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Verify", style=discord.ButtonStyle.success, custom_id="verify_start")
+    async def verify(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await _process_verification(interaction)
+
+
 class Verification(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
@@ -123,73 +150,25 @@ class Verification(commands.Cog):
     async def verify(self, interaction: discord.Interaction):
         await _process_verification(interaction)
 
-    # verification-panel command removed — verification panel is auto-posted on startup.
+    def _state_key(self) -> str:
+        return f"verification_panel:{verification_channel_id()}"
 
     async def setup_persistent_views(self):
-        pass
+        self.bot.add_view(VerifyView())
 
     async def post_panel(self):
-        channel_id = verification_channel_id()
-        guild_id = load_config().get("guild", {}).get("id")
-        if not channel_id or not guild_id:
-            return
-        guild = self.bot.get_guild(int(guild_id))
-        if not guild:
-            return
-        target = guild.get_channel(int(channel_id))
-        if not isinstance(target, discord.TextChannel):
-            return
-        embed = build_verification_embed()
-        state_key = f"verification_panel:{channel_id}"
-        try:
-            msg_id = await get_state(state_key)
-            if msg_id:
-                try:
-                    msg = await target.fetch_message(int(msg_id))
-                    try:
-                        await msg.edit(embed=embed)
-                        return
-                    except discord.NotFound:
-                        pass
-                except (discord.NotFound, discord.HTTPException, ValueError):
-                    pass
-            async for message in target.history(limit=50):
-                if message.author.id != self.bot.user.id or not message.embeds:
-                    continue
-                title = message.embeds[0].title or ""
-                if title == embed.title:
-                    try:
-                        await message.edit(embed=embed)
-                        await set_state(state_key, str(message.id))
-                        return
-                    except Exception:
-                        break
-            msg = await target.send(embed=embed)
-            await set_state(state_key, str(msg.id))
-        except (DatabaseError, DatabaseTimeoutError):
-            try:
-                await target.send(embed=embed)
-            except Exception:
-                pass
+        await post_panel(
+            self.bot, verification_channel_id(), self._state_key(), build_verification_embed(), VerifyView()
+        )
 
     async def _ensure_posted(self):
         await self.bot.wait_until_ready()
-        try:
-            await asyncio.sleep(1)
-            await self.post_panel()
-        except Exception:
-            return
+        await self.post_panel()
 
     @commands.Cog.listener()
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
-        try:
-            channel_id = payload.channel_id
-            state_key = f"verification_panel:{channel_id}"
-            msg_id = await get_state(state_key)
-            if msg_id and str(payload.message_id) == str(msg_id):
-                await self.post_panel()
-        except Exception:
-            return
+        if await is_panel_message(payload, self._state_key()):
+            await self.post_panel()
 
 
 async def setup(bot: commands.Bot):
