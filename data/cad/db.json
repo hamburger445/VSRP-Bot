@@ -1,18 +1,15 @@
 {
   "seq": {
     "SET": 14,
-    "bot_state": 156,
     "cad_audit": 12,
     "cad_dm_codes": 3,
     "cad_oauth_tokens": 1,
     "cad_outbox": 4,
     "cad_users": 1,
     "citation_tickets": 1,
-    "economy_accounts": 2,
     "form_drafts": 2,
     "form_reviews": 1,
-    "shop_items": 5,
-    "users": 10
+    "shop_items": 10
   },
   "tables": {
     "SET": [
@@ -36,66 +33,56 @@
         "username": "mr.kujo1"
       }
     ],
+    "application_answers": [],
     "applications": [],
     "audit_logs": [],
+    "blackjack_games": [],
     "bot_state": [
       {
-        "id": 1,
         "key": "shift_banned_role_id:1514304919568384100",
         "value": "1556367929157750927"
       },
       {
-        "id": 2,
         "key": "info_panel_message:1250620475722174575",
         "value": "1523001707678662793"
       },
       {
-        "id": 3,
         "key": "applications_panel:1513916429089509496",
         "value": "1564640126850703401"
       },
       {
-        "id": 4,
         "key": "verification_panel:1250612127891197953",
         "value": "1564640172069486676"
       },
       {
-        "id": 5,
         "key": "dept_ping_panel:1513626880081793095",
         "value": "1564648241549672591"
       },
       {
-        "id": 6,
         "key": "shift_banned_channel_id:1514304919568384100",
         "value": "1556367933180088382"
       },
       {
-        "id": 7,
         "key": "ticket_panel:1250622854110773291",
         "value": "1564640149537824900"
       },
       {
-        "id": 8,
         "key": "erlc_status_message:1513730424310857819",
         "value": "1553921334457667716"
       },
       {
-        "id": 31,
         "key": "shift_banned_role_id:1514314745946177787",
         "value": "1564642516035182592"
       },
       {
-        "id": 32,
         "key": "shift_banned_channel_id:1514314745946177787",
         "value": "1564642528106643558"
       },
       {
-        "id": 33,
         "key": "shift_ban_infra_v1",
         "value": "1"
       },
       {
-        "id": 60,
         "key": "leo_case_sequence",
         "value": "0"
       }
@@ -329,10 +316,12 @@
     "citation_tickets": [
       {
         "case_number": "0000",
+        "created_at": null,
         "fine": 1999009,
         "form_json": "{\"agency\": \"Wytheville Police Department\", \"county\": \"WYTHE\", \"court_type\": \"General District Court (Traffic)\", \"court_month\": \"October\", \"court_day\": \"27\", \"court_year\": \"2026\", \"court_time\": \"10:44\", \"am_pm\": \"AM\", \"va_code\": \"Test \", \"local_code\": \"Test \", \"charge_description\": \"Test \", \"fine\": \"1999009\", \"commercial_motor_vehicle\": \"Yes\", \"hazardous_materials\": \"No\", \"resulted_in_fatality\": \"No\", \"highway_safety_corridor\": \"Yes\", \"issued_by\": \"Chf. mxboy2249 | WPD\", \"kind\": \"citation\", \"court_date\": \"October 27, 2026\"}",
         "id": 1,
         "issued_by": 1391201462259810354,
+        "paid_at": null,
         "payment_status": "unpaid",
         "user_id": 1553828134288236626,
         "violation": "Test "
@@ -341,17 +330,24 @@
     "economy_accounts": [
       {
         "bank": 0,
-        "id": 1,
+        "created_at": null,
+        "daily_last": null,
+        "frozen": 0,
         "user_id": 1553828134288236626,
-        "wallet": 1000
+        "wallet": 1000,
+        "work_last": null
       },
       {
         "bank": 0,
-        "id": 2,
+        "created_at": null,
+        "daily_last": null,
+        "frozen": 0,
         "user_id": 1391201462259810354,
-        "wallet": 1000
+        "wallet": 1000,
+        "work_last": null
       }
     ],
+    "economy_transactions": [],
     "form_drafts": [
       {
         "guild_id": 1,
@@ -375,6 +371,7 @@
     "form_reviews": [
       {
         "case_number": "0000",
+        "created_at": null,
         "guild_id": 1244711126348992603,
         "id": 1,
         "jti": "c5b78afbc4844e1580e080b80478e95c",
@@ -389,12 +386,19 @@
     "guild_settings": [],
     "mod_appeals": [],
     "mod_cases": [],
+    "moderation_bans": [],
+    "moderation_strikes": [],
+    "reaction_role_entries": [],
+    "reaction_roles": [],
+    "session_state": [],
     "shift_sessions": [],
+    "shop_inventory": [],
     "shop_items": [
       {
         "active": 1,
         "category": "registration",
-        "description": "Valid for 2 months. Required to register vehicles.",
+        "created_at": null,
+        "description": "Valid for 2 month(s). Required to register vehicles.",
         "id": 1,
         "item_key": "drivers_license",
         "name": "Driver's License",
@@ -404,7 +408,8 @@
       {
         "active": 1,
         "category": "registration",
-        "description": "Valid for 1 month. Covers your registered vehicles.",
+        "created_at": null,
+        "description": "Valid for 1 month(s). Covers your registered vehicles.",
         "id": 2,
         "item_key": "insurance",
         "name": "Vehicle Insurance",
@@ -414,7 +419,8 @@
       {
         "active": 1,
         "category": "registration",
-        "description": "Renews one vehicle plate for 30 days.",
+        "created_at": null,
+        "description": "Renews one vehicle for 30 days.",
         "id": 3,
         "item_key": "vehicle_renewal",
         "name": "Vehicle Registration Renewal",
@@ -424,7 +430,8 @@
       {
         "active": 1,
         "category": "registration",
-        "description": "Restore a suspended or revoked driver's license to active.",
+        "created_at": null,
+        "description": "Restores a suspended driver's license.",
         "id": 4,
         "item_key": "license_buyback",
         "name": "License Buy Back",
@@ -434,7 +441,8 @@
       {
         "active": 1,
         "category": "registration",
-        "description": "Restore suspended vehicle and trailer registration privileges.",
+        "created_at": null,
+        "description": "Restores suspended vehicle and trailer registrations.",
         "id": 5,
         "item_key": "registration_buyback",
         "name": "Registration Buy Back",
@@ -442,15 +450,27 @@
         "stock": -1
       }
     ],
+    "soft_bans": [],
+    "support_tickets": [],
     "trailers": [],
     "users": [
       {
-        "id": 1,
-        "user_id": 1391201462259810354
+        "created_at": null,
+        "insurance_expires_at": null,
+        "license_expires_at": null,
+        "license_suspended": 0,
+        "registration_suspended": 0,
+        "user_id": 1391201462259810354,
+        "verified_at": null
       },
       {
-        "id": 9,
-        "user_id": 1553828134288236626
+        "created_at": null,
+        "insurance_expires_at": null,
+        "license_expires_at": null,
+        "license_suspended": 0,
+        "registration_suspended": 0,
+        "user_id": 1553828134288236626,
+        "verified_at": null
       }
     ],
     "vehicles": [],
