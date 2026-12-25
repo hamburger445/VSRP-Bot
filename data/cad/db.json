@@ -5,7 +5,7 @@
     "economy_transactions": 1,
     "form_drafts": 2,
     "form_reviews": 1,
-    "shop_items": 20
+    "shop_items": 25
   },
   "tables": {
     "application_answers": [],
