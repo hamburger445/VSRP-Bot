@@ -8,11 +8,11 @@
     "cad_outbox": 4,
     "cad_users": 1,
     "citation_tickets": 1,
-    "economy_accounts": 1,
+    "economy_accounts": 2,
     "form_drafts": 2,
     "form_reviews": 1,
     "shop_items": 5,
-    "users": 9
+    "users": 10
   },
   "tables": {
     "SET": [
@@ -343,6 +343,12 @@
         "bank": 0,
         "id": 1,
         "user_id": 1553828134288236626,
+        "wallet": 1000
+      },
+      {
+        "bank": 0,
+        "id": 2,
+        "user_id": 1391201462259810354,
         "wallet": 1000
       }
     ],
