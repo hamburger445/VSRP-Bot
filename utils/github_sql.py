@@ -64,6 +64,14 @@ def _time_columns() -> set[str]:
     return names
 
 
+def _is_old_cad_table(name: str) -> bool:
+    """Leftovers of the removed CAD website, dropped on load. They held login tokens.
+
+    "SET" is a copy of a CAD user row that an old bug saved under the wrong name.
+    """
+    return name == "SET" or name.startswith("cad_")
+
+
 class JsonDatabase:
     def __init__(self, raw: dict | None = None):
         self._time_cols = _time_columns()
@@ -90,8 +98,8 @@ class JsonDatabase:
         return {r["name"]: r for r in self._conn.execute(f"PRAGMA table_info({table})")}
 
     def _load(self, raw: dict) -> None:
-        tables = raw.get("tables") or {}
-        seq = {k: int(v or 0) for k, v in (raw.get("seq") or {}).items()}
+        tables = {k: v for k, v in (raw.get("tables") or {}).items() if not _is_old_cad_table(k)}
+        seq = {k: int(v or 0) for k, v in (raw.get("seq") or {}).items() if not _is_old_cad_table(k)}
         for name, rows in tables.items():
             if name in self._tables:
                 self._load_table(name, rows or [])
