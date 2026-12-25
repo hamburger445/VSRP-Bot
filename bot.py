@@ -2,6 +2,7 @@ import asyncio
 import logging
 import signal
 import sys
+import time
 
 import discord
 from discord import app_commands
@@ -126,6 +127,9 @@ class WCRPBot(commands.Bot):
             original = getattr(error, "original", None)
             if isinstance(original, discord.NotFound):
                 log.warning("Slash command expired before reply (Discord 10062)")
+                return
+            if isinstance(original, discord.HTTPException) and original.status == 429:
+                log.error("Discord is rate limiting this server's IP. A command could not be answered.")
                 return
             log.error("Slash command error", exc_info=error)
             try:
@@ -300,6 +304,13 @@ if __name__ == "__main__":
         log.info("Bot stopped.")
     except ValueError as exc:
         log.error("%s", exc)
+        sys.exit(1)
+    except discord.HTTPException as exc:
+        if exc.status != 429:
+            raise
+        # Restarting right away would keep the block going.
+        log.error("Discord is blocking this server's IP for too many requests. Waiting 15 minutes.")
+        time.sleep(15 * 60)
         sys.exit(1)
     except discord.LoginFailure:
         log.error(

@@ -32,6 +32,13 @@ class AutoRole(commands.Cog):
             return None
         return guild.get_role(role_id)
 
+    def _assignable(self, guild: discord.Guild, role_id: int | None) -> discord.Role | None:
+        role = self._get_role(guild, role_id)
+        if role and not (guild.me.guild_permissions.manage_roles and role < guild.me.top_role):
+            log.warning("Can't assign %s: move the bot's role above it in Server Settings", role.name)
+            return None
+        return role
+
     async def _assign_role(self, member: discord.Member, role: discord.Role) -> bool:
         if role in member.roles:
             return False
@@ -128,9 +135,9 @@ class AutoRole(commands.Cog):
             log.warning("Configured guild %s not found for member role sync", guild_id)
             return
 
-        verify_role, app_role = (guild.get_role(role_id or 0) for role_id in role_ids)
+        verify_role, app_role = (self._assignable(guild, role_id) for role_id in role_ids)
         if not (verify_role or app_role):
-            log.warning("No configured member or pending roles found in guild %s", guild_id)
+            log.warning("No pending roles the bot can assign in guild %s", guild_id)
             return
 
         try:
@@ -149,9 +156,16 @@ class AutoRole(commands.Cog):
             if self._member_role_id() not in held:
                 wanted.append(app_role)
             for role in wanted:
-                if role and await self._assign_role(member, role):
+                if not role or role in member.roles:
+                    continue
+                try:
+                    await member.add_roles(role, reason="Auto-assigned member role")
                     assigned += 1
-                    await asyncio.sleep(0.25)
+                except discord.HTTPException as exc:
+                    # Repeating refused requests gets the server's IP blocked by Discord.
+                    log.warning("Stopped the member role sync at %s: %s", member.id, exc.status)
+                    return
+                await asyncio.sleep(1)
 
         if assigned:
             log.info("Assigned member role to %d existing member(s) in %s", assigned, guild.name)
