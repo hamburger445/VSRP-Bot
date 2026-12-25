@@ -1,6 +1,8 @@
 {
   "seq": {
+    "audit_logs": 1,
     "citation_tickets": 1,
+    "economy_transactions": 1,
     "form_drafts": 2,
     "form_reviews": 1,
     "shop_items": 20
@@ -8,7 +10,16 @@
   "tables": {
     "application_answers": [],
     "applications": [],
-    "audit_logs": [],
+    "audit_logs": [
+      {
+        "action_type": "economy",
+        "actor_id": 1391201462259810354,
+        "created_at": "2026-12-25T16:06:59.281+00:00",
+        "details": "{\"action\": \"work\", \"amount\": 153, \"job\": \"Cashier\"}",
+        "id": 1,
+        "target_id": null
+      }
+    ],
     "blackjack_games": [],
     "bot_state": [
       {
@@ -94,11 +105,22 @@
         "daily_last": null,
         "frozen": 0,
         "user_id": 1391201462259810354,
-        "wallet": 1000,
-        "work_last": null
+        "wallet": 1153,
+        "work_last": "2026-12-25T16:06:59.280076+00:00"
       }
     ],
-    "economy_transactions": [],
+    "economy_transactions": [
+      {
+        "amount": 153,
+        "balance_after": 1153,
+        "created_at": "2026-12-25T16:06:59.280+00:00",
+        "description": "Worked as Cashier",
+        "id": 1,
+        "related_user": null,
+        "tx_type": "work",
+        "user_id": 1391201462259810354
+      }
+    ],
     "form_drafts": [
       {
         "guild_id": 1,
